@@ -24,24 +24,28 @@ const METRICS: { id: Metric; label: string }[] = [
 ];
 
 const CHAPTER_COLORS = [
-  "#0f766e",
-  "#b45309",
-  "#1d4ed8",
-  "#be123c",
-  "#365314",
-  "#7c3aed",
-  "#0e7490",
-  "#a16207",
-  "#334155",
-  "#9f1239",
+  "#2dd4bf",
+  "#f59e0b",
+  "#60a5fa",
+  "#fb7185",
+  "#a3e635",
+  "#c084fc",
+  "#22d3ee",
+  "#fbbf24",
+  "#94a3b8",
+  "#f472b6",
 ];
 
+const MISSING_FILL = "#4b4b4b";
+const EMPTY_FILL = "#3a3a3a";
+const SELECTED_FILL = "#f5f5f5";
+
 function sequentialColor(value: number | null, max: number) {
-  if (value == null || max <= 0) return "#c5ced6";
+  if (value == null || max <= 0) return EMPTY_FILL;
   const t = Math.max(0, Math.min(1, Math.log1p(value) / Math.log1p(max)));
-  const r = Math.round(232 - t * 170);
-  const g = Math.round(196 - t * 90);
-  const b = Math.round(122 - t * 70);
+  const r = Math.round(56 + t * 199);
+  const g = Math.round(97 + t * 90);
+  const b = Math.round(140 - t * 92);
   return `rgb(${r}, ${g}, ${b})`;
 }
 
@@ -118,15 +122,15 @@ export default function App() {
 
   function fillFor(country: CountryRow | undefined, iso3: string) {
     if (mode === "bilateral") {
-      if (!selected) return country?.missing ? "#d5dbe1" : "#9fb3c8";
-      if (country && selected.iso3 === iso3) return "#1f2933";
+      if (!selected) return country?.missing ? MISSING_FILL : "#6b7280";
+      if (country && selected.iso3 === iso3) return SELECTED_FILL;
       const value = iso3 ? partnerByIso.get(iso3) : undefined;
-      if (value == null) return "#d5dbe1";
+      if (value == null) return MISSING_FILL;
       return sequentialColor(value, maxValue);
     }
-    if (!country || country.missing) return "#d5dbe1";
+    if (!country || country.missing) return MISSING_FILL;
     if (metric === "top_export" || metric === "top_import") {
-      return country.product_code ? chapterColor.get(country.product_code) || "#c5ced6" : "#c5ced6";
+      return country.product_code ? chapterColor.get(country.product_code) || EMPTY_FILL : EMPTY_FILL;
     }
     return sequentialColor(country.value, maxValue);
   }
