@@ -1,0 +1,162 @@
+:root {
+  color: #1f2933;
+  background: #e7eef3;
+  font-family: "Segoe UI", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+}
+
+.page {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.topbar {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 20px;
+  background: #f7fafc;
+  border-bottom: 1px solid #d5dee6;
+}
+
+h1 {
+  margin: 0;
+  font-size: 1.4rem;
+}
+
+.source {
+  margin: 4px 0 0;
+  font-weight: 600;
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+
+.toggle {
+  display: flex;
+  border: 1px solid #b7c3ce;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.toggle button,
+.metric select {
+  border: 0;
+  background: #fff;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+
+.toggle button.active {
+  background: #1f4e79;
+  color: #fff;
+}
+
+.metric {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.stage {
+  position: relative;
+  flex: 1;
+  padding: 12px;
+}
+
+.world-map,
+.map-loading {
+  width: 100%;
+  height: calc(100vh - 140px);
+  background: #c5d5e4;
+  border-radius: 12px;
+}
+
+.ocean {
+  fill: #c5d5e4;
+}
+
+.country {
+  stroke: #f7fafc;
+  stroke-width: 0.4;
+  cursor: pointer;
+}
+
+.country:hover {
+  stroke: #1f2933;
+  stroke-width: 1;
+}
+
+.panel {
+  position: absolute;
+  left: 24px;
+  bottom: 24px;
+  width: min(360px, calc(100% - 48px));
+  background: rgba(247, 250, 252, 0.94);
+  border: 1px solid #d5dee6;
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+
+.period-label {
+  margin: 0 0 8px;
+  font-weight: 700;
+}
+
+.notes {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  color: #3e4c59;
+  font-size: 0.9rem;
+}
+
+.hover-card {
+  position: absolute;
+  right: 24px;
+  top: 24px;
+  min-width: 240px;
+  background: #fff;
+  border: 1px solid #d5dee6;
+  border-radius: 10px;
+  padding: 12px 14px;
+  box-shadow: 0 8px 24px rgba(31, 41, 51, 0.12);
+}
+
+.hover-card p,
+.panel p {
+  margin: 6px 0;
+}
+
+.error {
+  color: #9f1239;
+}
+
+@media (max-width: 800px) {
+  .topbar {
+    flex-direction: column;
+  }
+
+  .world-map,
+  .map-loading {
+    height: 58vh;
+  }
+
+  .panel,
+  .hover-card {
+    position: static;
+    width: auto;
+    margin-top: 12px;
+  }
+}
