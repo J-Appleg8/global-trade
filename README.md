@@ -1,6 +1,6 @@
 # Global trade map
 
-Proof of concept world map of merchandise trade. The home page is a world map. You can switch to country-to-country totals, change the heatmap, filter by prior month or prior year, and hover a country for import and export totals.
+Proof of concept world map of merchandise trade. The home page is a world map. You can switch to country-to-country totals, change the heatmap, switch between the choropleth and a bar chart, drag a time scrubber across months and years, and hover a country for import and export totals. Country and product pages read the same stored preview rows.
 
 Stack: FastAPI, React, Postgres. Trade figures come from the free UN Comtrade preview API. The app does not use an API key.
 
@@ -32,10 +32,14 @@ Ingest talks to Comtrade preview at one call per second. A full load takes sever
 - World totals by reporter for the prior calendar month and prior calendar year
 - HS chapter values used for the top product heatmaps
 - Net weight for a small HS6 bulk-product basket used as export volume
-- Partner totals, fetched on first country-to-country click and then cached
+- Partner totals already stored in Postgres
+- Country pages with import and export totals, top partners, and top HS chapters
+- Product pages with top reporters for a stored HS code
+- A stored-period comparison when both the prior month and prior year have rows
+- Dedicated product and trend endpoints for HS breakdowns and stored-period series
 
 ## Preview limits
 
-Preview stops at 500 rows. A wide HS6 extract is incomplete, so this proof of concept does not store HS6 product matrices. Calendar prior-month coverage can be thin because Comtrade publication lags. Missing reporters stay gray on the map.
+Preview stops at 500 rows. A wide HS6 extract is incomplete, so this proof of concept does not store HS6 product matrices. Calendar prior-month coverage can be thin because Comtrade publication lags. Missing reporters stay gray on the map. The time scrubber includes months and years around the stored periods. A period with no stored rows is labeled missing and does not raise an error. Partner rows currently exist only for USA 2025 TOTAL trade. HS partner rows are not stored. Only Switzerland has reporter totals in both stored periods. A month and a year are different lengths, so the comparison is not a like-for-like annual rate.
 
 Source: UN Comtrade.

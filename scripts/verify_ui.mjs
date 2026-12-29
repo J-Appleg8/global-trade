@@ -110,7 +110,7 @@ await page.waitForFunction(() => !document.body.innerText.includes("Loading stor
 await hoverCountry(page, "USA");
 await page.waitForFunction(() => {
   const text = document.querySelector(".hover-card")?.textContent || "";
-  return text.includes("Top import:") && !text.includes("Top import: No data");
+  return text.includes("Top import:") && text.includes("84") && !text.includes("Top import: No data");
 });
 const topImport = await page.locator(".hover-card").innerText();
 if (!topImport.includes("Top import:") || topImport.includes("Top import: No data")) {

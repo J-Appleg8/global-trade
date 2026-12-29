@@ -1,19 +1,27 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   fetchBilateral,
   fetchMap,
   fetchMeta,
+  fetchTimeline,
+  fetchTrendMap,
   formatKg,
   formatUsd,
   type BilateralPayload,
   type CountryRow,
   type Flow,
+  type Layout,
   type MapPayload,
   type MetaPayload,
   type Metric,
   type Mode,
   type PeriodKind,
+  type TimelineStop,
+  type TrendMapPayload,
 } from "./api";
+import BarChart from "./BarChart";
+import { navigate } from "./nav";
+import TimeScrubber from "./TimeScrubber";
 import WorldMap from "./WorldMap";
 
 const METRICS: { id: Metric; label: string }[] = [
@@ -52,10 +60,14 @@ function sequentialColor(value: number | null, max: number) {
 export default function App() {
   const [meta, setMeta] = useState<MetaPayload | null>(null);
   const [period, setPeriod] = useState<PeriodKind>("prior_year");
+  const [stops, setStops] = useState<TimelineStop[]>([]);
   const [mode, setMode] = useState<Mode>("world");
+  const [layout, setLayout] = useState<Layout>("choropleth");
   const [metric, setMetric] = useState<Metric>("export_value");
   const [flow, setFlow] = useState<Flow>("X");
   const [mapData, setMapData] = useState<MapPayload | null>(null);
+  const [trendMap, setTrendMap] = useState<TrendMapPayload | null>(null);
+  const lastGoodMap = useRef<MapPayload | null>(null);
   const [bilateral, setBilateral] = useState<BilateralPayload | null>(null);
   const [selected, setSelected] = useState<CountryRow | null>(null);
   const [hover, setHover] = useState<{ iso3: string; name: string } | null>(null);
@@ -66,18 +78,69 @@ export default function App() {
     fetchMeta()
       .then(setMeta)
       .catch((err: Error) => setError(err.message));
+    fetchTimeline()
+      .then((payload) => setStops(payload.stops))
+      .catch((err: Error) => setError(err.message));
   }, []);
 
   useEffect(() => {
     setLoading(true);
+    setTrendMap(null);
+    fetchTrendMap(metric)
+      .then(setTrendMap)
+      .catch((err: Error) => setError(err.message));
+  }, [metric]);
+
+  useEffect(() => {
+    const stop = stops.find((item) => item.id === period || item.kind === period);
+    const snapshotId = stop?.id;
+    if (trendMap && trendMap.metric === metric && snapshotId && trendMap.snapshots[snapshotId]) {
+      lastGoodMap.current = trendMap.snapshots[snapshotId];
+      setMapData(trendMap.snapshots[snapshotId]);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+    const base = lastGoodMap.current;
+    if (stop && !stop.available && base) {
+      setMapData({
+        ...base,
+        period: {
+          kind: stop.kind,
+          id: stop.id,
+          freq: stop.freq,
+          period: stop.period,
+          label: stop.label,
+          reporter_count: 0,
+          available: false,
+        },
+        present_count: 0,
+        missing_count: base.countries.length,
+        countries: base.countries.map((row) => ({
+          ...row,
+          missing: true,
+          imports: null,
+          exports: null,
+          value: null,
+          display: null,
+          product_code: null,
+          product_name: null,
+        })),
+      });
+      setError(null);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
     fetchMap(period, metric)
       .then((payload) => {
+        if (payload.period.available !== false) lastGoodMap.current = payload;
         setMapData(payload);
         setError(null);
       })
       .catch((err: Error) => setError(err.message))
       .finally(() => setLoading(false));
-  }, [period, metric]);
+  }, [period, metric, stops, trendMap]);
 
   useEffect(() => {
     if (mode !== "bilateral" || !selected) {
@@ -142,6 +205,46 @@ export default function App() {
   const hoverPartnerValue =
     mode === "bilateral" && hover?.iso3 ? partnerByIso.get(hover.iso3) : undefined;
 
+  const scrubberValue =
+    stops.find((stop) => stop.id === period || stop.kind === period)?.id || period;
+
+  const barRows = useMemo(() => {
+    if (mode === "bilateral") {
+      if (!selected) {
+        const rows = [...(mapData?.countries || [])].filter((row) => !row.missing);
+        rows.sort((a, b) => (b.exports || 0) - (a.exports || 0));
+        return rows.map((row) => ({
+          key: String(row.code),
+          label: row.name,
+          value: row.exports,
+        }));
+      }
+      return (bilateral?.partners || []).map((row) => ({
+        key: String(row.code),
+        label: row.name,
+        value: row.value,
+      }));
+    }
+    const rows = [...(mapData?.countries || [])].filter((row) => !row.missing);
+    if (metric === "top_export" || metric === "top_import") {
+      rows.sort((a, b) => (b.value || 0) - (a.value || 0));
+      return rows.map((row) => ({
+        key: String(row.code),
+        label: row.name,
+        value: row.value,
+        display: row.product_name,
+      }));
+    }
+    rows.sort((a, b) => (b.value || 0) - (a.value || 0));
+    return rows.map((row) => ({
+      key: String(row.code),
+      label: row.name,
+      value: row.value,
+    }));
+  }, [mode, bilateral, mapData, metric]);
+
+  const periodMissing = mapData?.period.available === false;
+
   return (
     <div className="page">
       <header className="topbar">
@@ -152,18 +255,19 @@ export default function App() {
         <div className="controls">
           <div className="toggle" role="group" aria-label="Period">
             <button
-              className={period === "prior_month" ? "active" : ""}
+              className={period === "prior_month" || scrubberValue === "M:202611" ? "active" : ""}
               onClick={() => setPeriod("prior_month")}
             >
               Prior month
             </button>
             <button
-              className={period === "prior_year" ? "active" : ""}
+              className={period === "prior_year" || scrubberValue === "A:2025" ? "active" : ""}
               onClick={() => setPeriod("prior_year")}
             >
               Prior year
             </button>
           </div>
+          <TimeScrubber stops={stops} value={scrubberValue} onChange={setPeriod} />
           <div className="toggle" role="group" aria-label="Map mode">
             <button className={mode === "world" ? "active" : ""} onClick={() => setMode("world")}>
               World heatmap
@@ -173,6 +277,17 @@ export default function App() {
               onClick={() => setMode("bilateral")}
             >
               Country to country
+            </button>
+          </div>
+          <div className="toggle" role="group" aria-label="View layout">
+            <button
+              className={layout === "choropleth" ? "active" : ""}
+              onClick={() => setLayout("choropleth")}
+            >
+              Choropleth
+            </button>
+            <button className={layout === "bars" ? "active" : ""} onClick={() => setLayout("bars")}>
+              Bar chart
             </button>
           </div>
           {mode === "world" ? (
@@ -200,22 +315,49 @@ export default function App() {
       </header>
 
       <main className="stage">
-        <WorldMap
-          countries={mapData?.countries || []}
-          fillFor={fillFor}
-          onHover={(country, iso3, name) =>
-            setHover(name ? { iso3: country?.iso3 || iso3, name } : null)
-          }
-          onSelect={(country) => {
-            if (mode === "bilateral" && country) setSelected(country);
-          }}
-        />
+        {layout === "choropleth" ? (
+          <WorldMap
+            countries={mapData?.countries || []}
+            fillFor={fillFor}
+            onHover={(country, iso3, name) =>
+              setHover(name ? { iso3: country?.iso3 || iso3, name } : null)
+            }
+            onSelect={(country) => {
+              if (!country) return;
+              if (mode === "bilateral") setSelected(country);
+              else navigate(`/country/${country.code}?period=${period}`);
+            }}
+          />
+        ) : (
+          <BarChart
+            rows={barRows}
+            metric={mode === "bilateral" ? "partner" : metric}
+            empty={
+              periodMissing
+                ? `No stored preview rows for ${mapData?.period.label || "this period"}.`
+                : "No stored values for this view and period."
+            }
+            onSelect={(key) => {
+              const code = Number(key);
+              if (mode === "bilateral" && !selected) {
+                const reporter = mapData?.countries.find((row) => row.code === code);
+                if (reporter) setSelected(reporter);
+                return;
+              }
+              navigate(`/country/${code}?period=${period}`);
+            }}
+          />
+        )}
         <aside className="panel">
           <p className="period-label">{mapData?.period.label || "Loading period"}</p>
-          <p>
-            Reporters with totals: {mapData?.period.reporter_count ?? "…"}. Countries drawn as
-            missing: {mapData?.missing_count ?? "…"}.
-          </p>
+          {periodMissing ? (
+            <p>No stored preview rows for this period. The map stays empty and does not treat that as an error.</p>
+          ) : (
+            <p>
+              Reporters with totals: {mapData?.period.reporter_count ?? "…"}. Countries drawn as
+              missing: {mapData?.missing_count ?? "…"}.
+            </p>
+          )}
           {mode === "bilateral" ? (
             <p>
               {selected
@@ -223,10 +365,16 @@ export default function App() {
                 : "Click a country to load its partner totals."}
             </p>
           ) : (
-            <p>Hover a country for import and export totals in the selected period.</p>
+            <p>Hover a country for import and export totals. Click a country to open its detail page.</p>
           )}
           {metric === "export_volume" && mode === "world" ? (
             <p>Volume is net weight of a stored HS6 bulk-product basket.</p>
+          ) : null}
+          {trendMap ? (
+            <p>
+              Trend cache holds {Object.keys(trendMap.snapshots).length} stored periods. HS6 coverage:{" "}
+              {trendMap.limits.stored_hs6_codes} of {trendMap.limits.catalog_hs6_codes} codes.
+            </p>
           ) : null}
           {bilateral?.truncated ? <p>Partner preview hit the 500-row cap.</p> : null}
           {loading ? <p>Loading stored slices…</p> : null}
