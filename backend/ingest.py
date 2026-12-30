@@ -1,6 +1,8 @@
+import argparse
 from datetime import date
 
 from comtrade import HS_LIST, PARTNERS, REPORTERS, availability, get_json, parse_obs, preview
+from comtrade_gate import hold_ingest_lock, release_ingest_lock
 from db import apply_schema, get_conn
 
 VOLUME_HS6 = [
@@ -66,6 +68,17 @@ def upsert_obs(conn, rows: list[dict]) -> int:
     return len(parsed)
 
 
+def slice_recorded(conn, freq: str, period: str, slice_key: str) -> bool:
+    row = conn.execute(
+        """
+        SELECT 1 FROM slice_index
+        WHERE freq = %s AND period = %s AND slice_key = %s
+        """,
+        (freq, period, slice_key),
+    ).fetchone()
+    return row is not None
+
+
 def mark_slice(conn, freq: str, period: str, slice_key: str, row_count: int):
     conn.execute(
         """
@@ -81,7 +94,16 @@ def mark_slice(conn, freq: str, period: str, slice_key: str, row_count: int):
     )
 
 
-def load_references(conn):
+def references_loaded(conn) -> bool:
+    countries = conn.execute("SELECT COUNT(*) AS n FROM countries").fetchone()
+    hs_codes = conn.execute("SELECT COUNT(*) AS n FROM hs_codes").fetchone()
+    return bool(countries and countries["n"] and hs_codes and hs_codes["n"])
+
+
+def load_references(conn, refresh: bool = False):
+    if not refresh and references_loaded(conn):
+        print("references already stored, skip")
+        return
     reporters = get_json(REPORTERS).get("results") or []
     partners = get_json(PARTNERS).get("results") or []
     hs_rows = get_json(HS_LIST).get("results") or []
@@ -148,35 +170,64 @@ def chapter_codes(conn) -> list[str]:
     return [row["code"] for row in rows]
 
 
-def ingest_period(conn, spec: dict):
+def stored_reporters(conn, freq: str, period: str) -> list[int]:
+    rows = conn.execute(
+        """
+        SELECT DISTINCT reporter_code
+        FROM trade_obs
+        WHERE freq = %s AND period = %s AND partner_code = 0 AND cmd_code = 'TOTAL'
+        ORDER BY reporter_code
+        """,
+        (freq, period),
+    ).fetchall()
+    return [row["reporter_code"] for row in rows]
+
+
+def ingest_period(conn, spec: dict, refresh: bool = False):
     freq = spec["freq"]
     period = spec["period"]
     print(f"ingest {spec['kind']} {freq} {period}")
-    reporters = availability(freq, period)
-    reporter_codes = sorted({int(row["reporterCode"]) for row in reporters})
-    conn.execute(
-        """
-        INSERT INTO periods (kind, freq, period, label, reporter_count)
-        VALUES (%s, %s, %s, %s, %s)
-        ON CONFLICT (kind) DO UPDATE SET
-          freq = EXCLUDED.freq,
-          period = EXCLUDED.period,
-          label = EXCLUDED.label,
-          reporter_count = EXCLUDED.reporter_count
-        """,
-        (spec["kind"], freq, period, spec["label"], len(reporter_codes)),
-    )
+    stored_period = conn.execute(
+        "SELECT reporter_count FROM periods WHERE kind = %s AND freq = %s AND period = %s",
+        (spec["kind"], freq, period),
+    ).fetchone()
+    if refresh or not stored_period:
+        reporters = availability(freq, period)
+        reporter_codes = sorted({int(row["reporterCode"]) for row in reporters})
+        conn.execute(
+            """
+            INSERT INTO periods (kind, freq, period, label, reporter_count)
+            VALUES (%s, %s, %s, %s, %s)
+            ON CONFLICT (kind) DO UPDATE SET
+              freq = EXCLUDED.freq,
+              period = EXCLUDED.period,
+              label = EXCLUDED.label,
+              reporter_count = EXCLUDED.reporter_count
+            """,
+            (spec["kind"], freq, period, spec["label"], len(reporter_codes)),
+        )
+    else:
+        reporter_codes = stored_reporters(conn, freq, period)
+        print(f"  availability already stored, {len(reporter_codes)} reporters")
 
     for flow in ("X", "M"):
+        slice_key = f"total_world_{flow}"
+        if not refresh and slice_recorded(conn, freq, period, slice_key):
+            print(f"  total world {flow}: skip stored slice")
+            continue
         rows = preview(freq, period=period, cmdCode="TOTAL", flowCode=flow, partnerCode=0)
         stored = upsert_obs(conn, rows)
-        mark_slice(conn, freq, period, f"total_world_{flow}", stored)
+        mark_slice(conn, freq, period, slice_key, stored)
         print(f"  total world {flow}: {stored}")
 
     chapters = chapter_codes(conn)
     if len(reporter_codes) <= 8:
         for reporter in reporter_codes:
             for flow in ("X", "M"):
+                slice_key = f"ag2_{reporter}_{flow}"
+                if not refresh and slice_recorded(conn, freq, period, slice_key):
+                    print(f"  ag2 reporter {reporter} {flow}: skip stored slice")
+                    continue
                 rows = preview(
                     freq,
                     reporterCode=reporter,
@@ -186,11 +237,15 @@ def ingest_period(conn, spec: dict):
                     cmdCode="AG2",
                 )
                 stored = upsert_obs(conn, rows)
-                mark_slice(conn, freq, period, f"ag2_{reporter}_{flow}", stored)
+                mark_slice(conn, freq, period, slice_key, stored)
                 print(f"  ag2 reporter {reporter} {flow}: {stored}")
     else:
         for chapter in chapters:
             for flow in ("X", "M"):
+                slice_key = f"ag2_chapter_{chapter}_{flow}"
+                if not refresh and slice_recorded(conn, freq, period, slice_key):
+                    print(f"  ag2 chapter {chapter} {flow}: skip stored slice")
+                    continue
                 rows = preview(
                     freq,
                     period=period,
@@ -199,23 +254,40 @@ def ingest_period(conn, spec: dict):
                     cmdCode=chapter,
                 )
                 stored = upsert_obs(conn, rows)
-                mark_slice(conn, freq, period, f"ag2_chapter_{chapter}_{flow}", stored)
+                mark_slice(conn, freq, period, slice_key, stored)
                 print(f"  ag2 chapter {chapter} {flow}: {stored}")
 
     for i in range(0, len(VOLUME_HS6), VOLUME_BATCH):
         batch = VOLUME_HS6[i : i + VOLUME_BATCH]
-        rows = preview(
-            freq,
-            period=period,
-            partnerCode=0,
-            flowCode="X",
-            cmdCode=",".join(batch),
-        )
-        stored = upsert_obs(conn, rows)
-        mark_slice(conn, freq, period, f"volume_{'_'.join(batch)}", stored)
-        print(f"  volume {batch}: {stored}")
+        slice_key = f"volume_{'_'.join(batch)}"
+        stored = 0
+        if not refresh and slice_recorded(conn, freq, period, slice_key):
+            print(f"  volume {batch}: skip stored slice")
+            row = conn.execute(
+                """
+                SELECT row_count FROM slice_index
+                WHERE freq = %s AND period = %s AND slice_key = %s
+                """,
+                (freq, period, slice_key),
+            ).fetchone()
+            stored = row["row_count"] if row else 0
+        else:
+            rows = preview(
+                freq,
+                period=period,
+                partnerCode=0,
+                flowCode="X",
+                cmdCode=",".join(batch),
+            )
+            stored = upsert_obs(conn, rows)
+            mark_slice(conn, freq, period, slice_key, stored)
+            print(f"  volume {batch}: {stored}")
         if stored >= PREVIEW_CAP:
             for code in batch:
+                code_key = f"volume_{code}"
+                if not refresh and slice_recorded(conn, freq, period, code_key):
+                    print(f"  volume {code}: skip stored slice")
+                    continue
                 rows = preview(
                     freq,
                     period=period,
@@ -223,19 +295,26 @@ def ingest_period(conn, spec: dict):
                     flowCode="X",
                     cmdCode=code,
                 )
-                stored = upsert_obs(conn, rows)
-                mark_slice(conn, freq, period, f"volume_{code}", stored)
-                print(f"  volume {code}: {stored}")
+                stored_code = upsert_obs(conn, rows)
+                mark_slice(conn, freq, period, code_key, stored_code)
+                print(f"  volume {code}: {stored_code}")
 
 
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--refresh", action="store_true")
+    args = parser.parse_args()
     apply_schema()
-    with get_conn() as conn:
-        load_references(conn)
-    for spec in prior_periods():
+    lock_conn = hold_ingest_lock()
+    try:
         with get_conn() as conn:
-            ingest_period(conn, spec)
-    print("ingest complete")
+            load_references(conn, refresh=args.refresh)
+        for spec in prior_periods():
+            with get_conn() as conn:
+                ingest_period(conn, spec, refresh=args.refresh)
+        print("ingest complete")
+    finally:
+        release_ingest_lock(lock_conn)
 
 
 if __name__ == "__main__":

@@ -21,10 +21,11 @@ python3 -m venv .venv
 .venv/bin/pip install -r backend/requirements.txt
 cd frontend && npm install && npm run build && cd ..
 cd backend && ../.venv/bin/python ingest.py
+# Use `../.venv/bin/python ingest.py --refresh` only when stored slices must be fetched again.
 ../.venv/bin/uvicorn app:app --host 0.0.0.0 --port 8000
 ```
 
-Ingest talks to Comtrade preview at one call per second. A full load takes several minutes.
+Every Comtrade call goes through the shared Postgres gate in `backend/comtrade.py`. The gate waits at least 1.05 seconds between calls, including availability, reference files, and retries, and it stops after 500 calls a day. Ingest skips slices already stored in `slice_index`. Pass `--refresh` to fetch those slices again. Do not start a second ingest while one is running. A full first load takes several minutes. The running app reads Postgres and does not call Comtrade.
 
 ## What is stored
 

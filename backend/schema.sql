@@ -49,3 +49,14 @@ CREATE INDEX IF NOT EXISTS trade_obs_map_idx
 
 CREATE INDEX IF NOT EXISTS trade_obs_reporter_idx
   ON trade_obs (freq, period, reporter_code, flow_code, cmd_code);
+
+CREATE TABLE IF NOT EXISTS comtrade_gate (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  last_call_at TIMESTAMPTZ,
+  day DATE NOT NULL,
+  call_count INTEGER NOT NULL DEFAULT 0
+);
+
+INSERT INTO comtrade_gate (id, last_call_at, day, call_count)
+VALUES (1, NULL, (NOW() AT TIME ZONE 'UTC')::date, 0)
+ON CONFLICT (id) DO NOTHING;

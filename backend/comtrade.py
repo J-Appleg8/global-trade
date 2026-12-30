@@ -1,37 +1,34 @@
-import time
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
+
+from comtrade_gate import acquire_call_slot, release_call_slot
 
 PREVIEW = "https://comtradeapi.un.org/public/v1/preview/C/{freq}/HS"
 AVAILABILITY = "https://comtradeapi.un.org/public/v1/getDA/C/{freq}/HS"
 REPORTERS = "https://comtradeapi.un.org/files/v1/app/reference/Reporters.json"
 PARTNERS = "https://comtradeapi.un.org/files/v1/app/reference/partnerAreas.json"
 HS_LIST = "https://comtradeapi.un.org/files/v1/app/reference/HS.json"
-
-_last_preview_at = 0.0
-
-
-def _wait_preview_slot():
-    global _last_preview_at
-    elapsed = time.monotonic() - _last_preview_at
-    if elapsed < 1.05:
-        time.sleep(1.05 - elapsed)
+COMTRADE_HOST = "comtradeapi.un.org"
 
 
-def get_json(url: str, params: dict[str, Any] | None = None, preview: bool = False) -> dict[str, Any]:
-    if preview:
-        _wait_preview_slot()
+def _http_get(url: str, params: dict[str, Any] | None = None) -> httpx.Response:
+    with httpx.Client(timeout=60.0) as client:
+        return client.get(url, params=params)
+
+
+def get_json(url: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+    host = urlparse(url).hostname
+    if host != COMTRADE_HOST:
+        raise ValueError(f"Comtrade gate refused host {host}")
     last_error = None
     for attempt in range(4):
+        acquire_call_slot()
         try:
-            with httpx.Client(timeout=60.0) as client:
-                response = client.get(url, params=params)
-            if preview:
-                global _last_preview_at
-                _last_preview_at = time.monotonic()
+            response = _http_get(url, params=params)
             if response.status_code == 429:
-                time.sleep(2 ** attempt)
+                last_error = RuntimeError("Comtrade returned HTTP 429")
                 continue
             response.raise_for_status()
             payload = response.json()
@@ -40,12 +37,15 @@ def get_json(url: str, params: dict[str, Any] | None = None, preview: bool = Fal
             return payload
         except (httpx.HTTPError, ValueError) as exc:
             last_error = exc
-            time.sleep(1.5 * (attempt + 1))
+        finally:
+            release_call_slot()
+        if attempt < 3:
+            continue
     raise RuntimeError(f"Comtrade request failed: {url} {params}") from last_error
 
 
 def preview(freq: str, **params: Any) -> list[dict[str, Any]]:
-    payload = get_json(PREVIEW.format(freq=freq), params=params, preview=True)
+    payload = get_json(PREVIEW.format(freq=freq), params=params)
     rows = payload.get("data") or []
     if not isinstance(rows, list):
         return []
