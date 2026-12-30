@@ -6,7 +6,21 @@ Stack: FastAPI, React, Postgres. Trade figures come from the free UN Comtrade pr
 
 ## Run
 
-Postgres must be listening on `127.0.0.1:5432` with database `global_trade`, user `trade`, password `trade`.
+On a Mac, start Postgres 16 and the app with Docker Compose:
+
+```bash
+docker compose up --build
+```
+
+Open `http://127.0.0.1:8000`. Stop the stack with:
+
+```bash
+docker compose down
+```
+
+The named volume keeps Postgres data across restarts. The app waits until Postgres is healthy, builds the frontend, ingests only when `trade_obs` is empty, and serves port 8000. Preview ingest does not need an API key.
+
+Without Docker, Postgres must be listening on `127.0.0.1:5432` with database `global_trade`, user `trade`, password `trade`.
 
 ```bash
 ./scripts/run.sh

@@ -1,0 +1,29 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: trade
+      POSTGRES_PASSWORD: trade
+      POSTGRES_DB: global_trade
+    ports:
+      - "5432:5432"
+    volumes:
+      - global_trade_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U trade -d global_trade"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  app:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql://trade:trade@postgres:5432/global_trade
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  global_trade_pg:
