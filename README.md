@@ -18,7 +18,7 @@ Open `http://127.0.0.1:8000`. Stop the stack with:
 docker compose down
 ```
 
-The named volume keeps Postgres data across restarts. The app waits until Postgres is healthy, builds the frontend, ingests only when `trade_obs` is empty, and serves port 8000. Preview ingest does not need an API key.
+The named volume keeps Postgres data across restarts. The app waits until Postgres is healthy, builds the frontend, and serves port 8000. If `trade_obs` is empty and `COMTRADE_API_KEY` is set in the environment, the bounded loader fetches the priority slices through the shared gate. If the key is missing, Compose does not start a preview crawl. Do not put the key in the compose file.
 
 Without Docker, Postgres must be listening on `127.0.0.1:5432` with database `global_trade`, user `trade`, password `trade`.
 
@@ -34,8 +34,9 @@ Manual steps:
 python3 -m venv .venv
 .venv/bin/pip install -r backend/requirements.txt
 cd frontend && npm install && npm run build && cd ..
-cd backend && ../.venv/bin/python ingest.py
-# Use `../.venv/bin/python ingest.py --refresh` only when stored slices must be fetched again.
+cd backend && ../.venv/bin/python load_bounded.py
+# The bounded loader needs COMTRADE_API_KEY in the environment. It streams priority slices through the shared gate.
+# Use `../.venv/bin/python load_bounded.py --refresh` only when stored slices must be fetched again.
 ../.venv/bin/uvicorn app:app --host 0.0.0.0 --port 8000
 ```
 

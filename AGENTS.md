@@ -9,3 +9,4 @@ Workers on this repository must follow these Comtrade rules.
 - Do not run a second ingest while one is running.
 - Ingest skips slices already recorded in `slice_index` unless `--refresh` is passed.
 - The running app and tests read Postgres. Tests must not call the live Comtrade API.
+- The bounded loader writes only the priority reference, availability, world-total, chapter, USA/China partner, and HS6 basket slices. Stream those rows into Postgres. Do not fall back to a preview crawl when `COMTRADE_API_KEY` is missing.

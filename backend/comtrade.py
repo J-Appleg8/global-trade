@@ -1,3 +1,6 @@
+import csv
+import os
+from collections.abc import Iterator
 from typing import Any
 from urllib.parse import urlparse
 
@@ -7,18 +10,53 @@ from comtrade_gate import acquire_call_slot, release_call_slot
 
 PREVIEW = "https://comtradeapi.un.org/public/v1/preview/C/{freq}/HS"
 AVAILABILITY = "https://comtradeapi.un.org/public/v1/getDA/C/{freq}/HS"
+KEYED_DATA = "https://comtradeapi.un.org/data/v1/get/C/{freq}/HS"
 REPORTERS = "https://comtradeapi.un.org/files/v1/app/reference/Reporters.json"
 PARTNERS = "https://comtradeapi.un.org/files/v1/app/reference/partnerAreas.json"
 HS_LIST = "https://comtradeapi.un.org/files/v1/app/reference/HS.json"
 COMTRADE_HOST = "comtradeapi.un.org"
+KEYED_PAGE_SIZE = 5000
 
 
-def _http_get(url: str, params: dict[str, Any] | None = None) -> httpx.Response:
+class MissingApiKey(RuntimeError):
+    pass
+
+
+def api_key_present() -> bool:
+    return bool(os.environ.get("COMTRADE_API_KEY"))
+
+
+def _api_key() -> str:
+    key = os.environ.get("COMTRADE_API_KEY") or ""
+    if not key:
+        raise MissingApiKey("COMTRADE_API_KEY is missing")
+    return key
+
+
+def _http_get(
+    url: str,
+    params: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+) -> httpx.Response:
     with httpx.Client(timeout=60.0) as client:
-        return client.get(url, params=params)
+        return client.get(url, params=params, headers=headers)
 
 
-def get_json(url: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
+def _http_stream(
+    url: str,
+    params: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+):
+    client = httpx.Client(timeout=60.0)
+    stream = client.stream("GET", url, params=params, headers=headers)
+    return client, stream
+
+
+def get_json(
+    url: str,
+    params: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+) -> dict[str, Any]:
     host = urlparse(url).hostname
     if host != COMTRADE_HOST:
         raise ValueError(f"Comtrade gate refused host {host}")
@@ -26,7 +64,7 @@ def get_json(url: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
     for attempt in range(4):
         acquire_call_slot()
         try:
-            response = _http_get(url, params=params)
+            response = _http_get(url, params=params, headers=headers)
             if response.status_code == 429:
                 last_error = RuntimeError("Comtrade returned HTTP 429")
                 continue
@@ -60,6 +98,41 @@ def availability(freq: str, period: str) -> list[dict[str, Any]]:
     return rows
 
 
+def iter_keyed_csv(freq: str, **params: Any) -> Iterator[dict[str, str]]:
+    query = dict(params)
+    query.setdefault("maxRecords", KEYED_PAGE_SIZE)
+    query["format"] = "csv"
+    url = KEYED_DATA.format(freq=freq)
+    host = urlparse(url).hostname
+    if host != COMTRADE_HOST:
+        raise ValueError(f"Comtrade gate refused host {host}")
+    headers = {"Ocp-Apim-Subscription-Key": _api_key()}
+    last_error = None
+    for attempt in range(4):
+        acquire_call_slot()
+        client = None
+        try:
+            client, stream_cm = _http_stream(url, params=query, headers=headers)
+            with stream_cm as response:
+                if response.status_code == 429:
+                    last_error = RuntimeError("Comtrade returned HTTP 429")
+                    continue
+                response.raise_for_status()
+                reader = csv.DictReader(response.iter_lines())
+                for row in reader:
+                    yield row
+                return
+        except (httpx.HTTPError, ValueError, csv.Error) as exc:
+            last_error = exc
+        finally:
+            if client is not None:
+                client.close()
+            release_call_slot()
+        if attempt < 3:
+            continue
+    raise RuntimeError(f"Comtrade request failed: {url}") from last_error
+
+
 def parse_obs(row: dict[str, Any]) -> tuple | None:
     try:
         freq = str(row["freqCode"])
@@ -82,7 +155,13 @@ def parse_obs(row: dict[str, Any]) -> tuple | None:
         partner,
         flow,
         cmd,
-        float(value) if value is not None else None,
-        float(qty) if qty is not None else None,
-        float(net_wgt) if net_wgt is not None else None,
+        _optional_float(value),
+        _optional_float(qty),
+        _optional_float(net_wgt),
     )
+
+
+def _optional_float(value: Any) -> float | None:
+    if value is None or value == "":
+        return None
+    return float(value)

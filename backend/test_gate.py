@@ -61,7 +61,7 @@ def gate_count() -> int:
 def test_gate_waits_between_calls(monkeypatch):
     calls = []
 
-    def fake_get(url, params=None):
+    def fake_get(url, params=None, headers=None):
         calls.append(url)
         return FakeResponse(payload={"data": [{"ok": True}]})
 
@@ -78,7 +78,7 @@ def test_gate_waits_between_calls(monkeypatch):
 def test_gate_refuses_calls_when_daily_budget_is_spent(monkeypatch):
     called = {"n": 0}
 
-    def fake_get(url, params=None):
+    def fake_get(url, params=None, headers=None):
         called["n"] += 1
         return FakeResponse()
 
@@ -101,7 +101,7 @@ def test_gate_refuses_calls_when_daily_budget_is_spent(monkeypatch):
 def test_gate_counts_retries(monkeypatch):
     responses = [FakeResponse(status_code=429), FakeResponse(payload={"data": []})]
 
-    def fake_get(url, params=None):
+    def fake_get(url, params=None, headers=None):
         return responses.pop(0)
 
     monkeypatch.setattr(comtrade, "_http_get", fake_get)

@@ -21,6 +21,7 @@ services:
       - "8000:8000"
     environment:
       DATABASE_URL: postgresql://trade:trade@postgres:5432/global_trade
+      COMTRADE_API_KEY: ${COMTRADE_API_KEY:-}
     depends_on:
       postgres:
         condition: service_healthy
