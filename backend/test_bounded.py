@@ -5,7 +5,13 @@ import pytest
 import comtrade
 from comtrade import MissingApiKey
 from db import apply_schema, get_conn
-from load_bounded import BOUNDED_PERIODS, planned_slices, require_key, store_keyed_slice
+from load_bounded import (
+    BOUNDED_PERIODS,
+    planned_slices,
+    require_key,
+    store_availability,
+    store_keyed_slice,
+)
 
 
 def test_require_key_stops_when_missing(monkeypatch):
@@ -40,6 +46,161 @@ def test_planned_slices_stay_inside_priority_items():
     assert "partners_842_X" not in "".join(k for k in keys if k.startswith("M:"))
     assert "AG6" not in joined
     assert {spec["period"] for spec in BOUNDED_PERIODS} == {"2025", "202509"}
+
+
+class FakeClient:
+    def close(self):
+        return None
+
+
+class FakeStream:
+    def __init__(self, text: str):
+        self.status_code = 200
+        self._text = text
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def raise_for_status(self):
+        return None
+
+    def iter_lines(self):
+        yield from self._text.splitlines()
+
+
+def test_keyed_query_pins_classic_aggregates_and_large_page(monkeypatch):
+    monkeypatch.setenv("COMTRADE_API_KEY", "test-key")
+    seen = {}
+
+    def fake_stream(url, params=None, headers=None):
+        seen["params"] = params
+        seen["header_present"] = bool(headers and headers.get("Ocp-Apim-Subscription-Key"))
+        body = "freqCode,period,reporterCode,partnerCode,flowCode,cmdCode,primaryValue,customsCode,motCode,partner2Code\nA,2025,1,0,X,TOTAL,1,C00,0,0\nA,2025,2,0,X,TOTAL,2,C01,0,0\n"
+        return FakeClient(), FakeStream(body)
+
+    monkeypatch.setattr(comtrade, "_http_stream", fake_stream)
+    rows = list(comtrade.iter_keyed_csv("A", period="2025", cmdCode="TOTAL"))
+    assert seen["params"]["customsCode"] == "C00"
+    assert seen["params"]["motCode"] == "0"
+    assert seen["params"]["partner2Code"] == "0"
+    assert seen["params"]["breakdownMode"] == "classic"
+    assert seen["params"]["maxRecords"] == 100000
+    assert seen["header_present"] is True
+    assert len(rows) == 1
+    assert rows[0]["reporterCode"] == "1"
+
+
+def test_full_page_splits_by_reporter(monkeypatch):
+    monkeypatch.setattr("load_bounded.KEYED_PAGE_SIZE", 2)
+    calls = []
+
+    def fake_iter(freq, counter=None, **params):
+        calls.append(params.get("reporterCode"))
+        if params.get("reporterCode") is None:
+            if counter is not None:
+                counter["raw"] = 2
+            yield {"freqCode": "A", "period": "2099", "reporterCode": "1", "partnerCode": "0", "flowCode": "X", "cmdCode": "TOTAL", "primaryValue": "1"}
+            yield {"freqCode": "A", "period": "2099", "reporterCode": "2", "partnerCode": "0", "flowCode": "X", "cmdCode": "TOTAL", "primaryValue": "1"}
+            return
+        if counter is not None:
+            counter["raw"] = 1
+        yield {
+            "freqCode": "A",
+            "period": "2099",
+            "reporterCode": str(params["reporterCode"]),
+            "partnerCode": "0",
+            "flowCode": "X",
+            "cmdCode": "TOTAL",
+            "primaryValue": "9",
+        }
+
+    monkeypatch.setattr("load_bounded.iter_keyed_csv", fake_iter)
+    apply_schema()
+    with get_conn() as conn:
+        stored = store_keyed_slice(
+            conn,
+            "A",
+            "2099",
+            "test_page_split",
+            True,
+            reporter_codes=[11, 12],
+            cmdCode="TOTAL",
+            flowCode="X",
+            partnerCode=0,
+        )
+        status = conn.execute(
+            "SELECT row_count, truncated FROM slice_index WHERE slice_key = 'test_page_split'"
+        ).fetchone()
+        conn.execute("DELETE FROM trade_obs WHERE period = '2099'")
+        conn.execute("DELETE FROM slice_index WHERE slice_key = 'test_page_split'")
+    assert calls == [None, 11, 12]
+    assert stored == 2
+    assert status["truncated"] is False
+
+
+def test_keyed_slice_over_500_is_not_truncated(monkeypatch):
+    def fake_iter(freq, counter=None, **params):
+        if counter is not None:
+            counter["raw"] = 600
+        for reporter in range(1, 601):
+            yield {
+                "freqCode": "A",
+                "period": "2098",
+                "reporterCode": str(reporter),
+                "partnerCode": "0",
+                "flowCode": "X",
+                "cmdCode": "TOTAL",
+                "primaryValue": "3",
+            }
+
+    monkeypatch.setattr("load_bounded.iter_keyed_csv", fake_iter)
+    apply_schema()
+    with get_conn() as conn:
+        store_keyed_slice(
+            conn,
+            "A",
+            "2098",
+            "test_not_truncated",
+            True,
+            cmdCode="TOTAL",
+            flowCode="X",
+            partnerCode=0,
+        )
+        status = conn.execute(
+            "SELECT row_count, truncated FROM slice_index WHERE slice_key = 'test_not_truncated'"
+        ).fetchone()
+        conn.execute("DELETE FROM trade_obs WHERE period = '2098'")
+        conn.execute("DELETE FROM slice_index WHERE slice_key = 'test_not_truncated'")
+    assert status["row_count"] == 600
+    assert status["truncated"] is False
+
+
+def test_availability_commit_is_visible_before_later_slices(monkeypatch):
+    monkeypatch.setattr(
+        "load_bounded.availability",
+        lambda freq, period: [{"reporterCode": 1}, {"reporterCode": 2}],
+    )
+    apply_schema()
+    from db import connect
+
+    with get_conn() as conn:
+        conn.execute("DELETE FROM periods WHERE kind = 'test_commit'")
+        reporters = store_availability(
+            conn,
+            {"kind": "test_commit", "freq": "A", "period": "2097", "label": "Test"},
+            refresh=True,
+        )
+        other = connect()
+        try:
+            row = other.execute("SELECT reporter_count FROM periods WHERE kind = 'test_commit'").fetchone()
+        finally:
+            other.close()
+        conn.execute("DELETE FROM periods WHERE kind = 'test_commit'")
+    assert reporters == [1, 2]
+    assert row["reporter_count"] == 2
 
 
 def test_store_keyed_slice_pages_into_postgres(monkeypatch):

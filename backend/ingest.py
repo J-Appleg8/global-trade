@@ -79,7 +79,16 @@ def slice_recorded(conn, freq: str, period: str, slice_key: str) -> bool:
     return row is not None
 
 
-def mark_slice(conn, freq: str, period: str, slice_key: str, row_count: int):
+def mark_slice(
+    conn,
+    freq: str,
+    period: str,
+    slice_key: str,
+    row_count: int,
+    truncated: bool | None = None,
+):
+    if truncated is None:
+        truncated = row_count >= PREVIEW_CAP
     conn.execute(
         """
         INSERT INTO slice_index (freq, period, slice_key, row_count, truncated, fetched_at)
@@ -90,7 +99,7 @@ def mark_slice(conn, freq: str, period: str, slice_key: str, row_count: int):
           truncated = EXCLUDED.truncated,
           fetched_at = NOW()
         """,
-        (freq, period, slice_key, row_count, row_count >= PREVIEW_CAP),
+        (freq, period, slice_key, row_count, truncated),
     )
 
 

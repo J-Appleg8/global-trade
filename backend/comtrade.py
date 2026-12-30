@@ -15,7 +15,13 @@ REPORTERS = "https://comtradeapi.un.org/files/v1/app/reference/Reporters.json"
 PARTNERS = "https://comtradeapi.un.org/files/v1/app/reference/partnerAreas.json"
 HS_LIST = "https://comtradeapi.un.org/files/v1/app/reference/HS.json"
 COMTRADE_HOST = "comtradeapi.un.org"
-KEYED_PAGE_SIZE = 5000
+KEYED_PAGE_SIZE = 100_000
+CLASSIC_PARAMS = {
+    "customsCode": "C00",
+    "motCode": "0",
+    "partner2Code": "0",
+    "breakdownMode": "classic",
+}
 
 
 class MissingApiKey(RuntimeError):
@@ -98,9 +104,27 @@ def availability(freq: str, period: str) -> list[dict[str, Any]]:
     return rows
 
 
-def iter_keyed_csv(freq: str, **params: Any) -> Iterator[dict[str, str]]:
-    query = dict(params)
-    query.setdefault("maxRecords", KEYED_PAGE_SIZE)
+def classic_row(row: dict[str, Any]) -> bool:
+    customs = row.get("customsCode")
+    mot = row.get("motCode")
+    partner2 = row.get("partner2Code")
+    if customs not in (None, "", "C00"):
+        return False
+    if mot not in (None, "", "0"):
+        return False
+    if partner2 not in (None, "", "0"):
+        return False
+    return True
+
+
+def iter_keyed_csv(
+    freq: str,
+    counter: dict[str, int] | None = None,
+    **params: Any,
+) -> Iterator[dict[str, str]]:
+    query = dict(CLASSIC_PARAMS)
+    query.update(params)
+    query["maxRecords"] = KEYED_PAGE_SIZE
     query["format"] = "csv"
     url = KEYED_DATA.format(freq=freq)
     host = urlparse(url).hostname
@@ -119,8 +143,13 @@ def iter_keyed_csv(freq: str, **params: Any) -> Iterator[dict[str, str]]:
                     continue
                 response.raise_for_status()
                 reader = csv.DictReader(response.iter_lines())
+                raw = 0
                 for row in reader:
-                    yield row
+                    raw += 1
+                    if classic_row(row):
+                        yield row
+                if counter is not None:
+                    counter["raw"] = raw
                 return
         except (httpx.HTTPError, ValueError, csv.Error) as exc:
             last_error = exc

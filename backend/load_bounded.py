@@ -1,13 +1,13 @@
 import argparse
 
-from comtrade import MissingApiKey, api_key_present, availability, iter_keyed_csv
+from comtrade import KEYED_PAGE_SIZE, MissingApiKey, api_key_present, availability, iter_keyed_csv
 from comtrade_gate import hold_ingest_lock, release_ingest_lock
 from db import apply_schema, get_conn
 from ingest import (
     VOLUME_HS6,
+    chapter_codes,
     load_references,
     mark_slice,
-    slice_recorded,
     upsert_obs,
 )
 
@@ -68,32 +68,95 @@ def store_availability(conn, spec: dict, refresh: bool = False) -> list[int]:
         """,
         (spec["kind"], freq, period, spec["label"], len(reporter_codes)),
     )
+    conn.commit()
     print(f"availability {freq} {period}: {len(reporter_codes)} reporters")
     return reporter_codes
 
 
-def store_keyed_slice(conn, freq: str, period: str, slice_key: str, refresh: bool, **params) -> int:
-    if not refresh and slice_recorded(conn, freq, period, slice_key):
-        print(f"  {slice_key}: skip stored slice")
-        row = conn.execute(
-            """
-            SELECT row_count FROM slice_index
-            WHERE freq = %s AND period = %s AND slice_key = %s
-            """,
-            (freq, period, slice_key),
-        ).fetchone()
-        return row["row_count"] if row else 0
+def slice_status(conn, freq: str, period: str, slice_key: str) -> dict | None:
+    return conn.execute(
+        """
+        SELECT row_count, truncated FROM slice_index
+        WHERE freq = %s AND period = %s AND slice_key = %s
+        """,
+        (freq, period, slice_key),
+    ).fetchone()
+
+
+def store_stream(conn, freq: str, **params) -> tuple[int, bool]:
     stored = 0
+    counter: dict[str, int] = {}
     batch: list[dict] = []
-    for row in iter_keyed_csv(freq, period=period, **params):
+    for row in iter_keyed_csv(freq, counter=counter, **params):
         batch.append(row)
         if len(batch) >= BATCH:
             stored += upsert_obs(conn, batch)
+            conn.commit()
             batch = []
     if batch:
         stored += upsert_obs(conn, batch)
-    mark_slice(conn, freq, period, slice_key, stored)
-    print(f"  {slice_key}: {stored}")
+        conn.commit()
+    return stored, counter.get("raw", 0) >= KEYED_PAGE_SIZE
+
+
+def store_keyed_slice(
+    conn,
+    freq: str,
+    period: str,
+    slice_key: str,
+    refresh: bool,
+    reporter_codes: list[int] | None = None,
+    chapters: list[str] | None = None,
+    **params,
+) -> int:
+    existing = slice_status(conn, freq, period, slice_key)
+    if existing and not refresh and not existing["truncated"]:
+        print(f"  {slice_key}: skip stored slice")
+        return existing["row_count"]
+    stored, full = store_stream(conn, freq, period=period, **params)
+    truncated = full
+    if full and "reporterCode" not in params and reporter_codes:
+        stored = 0
+        truncated = False
+        for reporter in reporter_codes:
+            added, reporter_full = store_stream(
+                conn,
+                freq,
+                period=period,
+                reporterCode=reporter,
+                **params,
+            )
+            stored += added
+            if reporter_full and params.get("cmdCode") == "AG2" and chapters:
+                for chapter in chapters:
+                    added, chapter_full = store_stream(
+                        conn,
+                        freq,
+                        period=period,
+                        reporterCode=reporter,
+                        cmdCode=chapter,
+                        **{key: value for key, value in params.items() if key != "cmdCode"},
+                    )
+                    stored += added
+                    truncated = truncated or chapter_full
+            else:
+                truncated = truncated or reporter_full
+    elif full and params.get("cmdCode") == "AG2" and chapters:
+        stored = 0
+        truncated = False
+        for chapter in chapters:
+            added, chapter_full = store_stream(
+                conn,
+                freq,
+                period=period,
+                cmdCode=chapter,
+                **{key: value for key, value in params.items() if key != "cmdCode"},
+            )
+            stored += added
+            truncated = truncated or chapter_full
+    mark_slice(conn, freq, period, slice_key, stored, truncated=truncated)
+    conn.commit()
+    print(f"  {slice_key}: {stored} truncated={truncated}")
     return stored
 
 
@@ -101,7 +164,8 @@ def load_period(conn, spec: dict, refresh: bool = False) -> None:
     freq = spec["freq"]
     period = spec["period"]
     print(f"bounded load {spec['kind']} {freq} {period}")
-    store_availability(conn, spec, refresh=refresh)
+    reporters = store_availability(conn, spec, refresh=refresh)
+    chapters = chapter_codes(conn)
     for flow in ("X", "M"):
         store_keyed_slice(
             conn,
@@ -109,6 +173,7 @@ def load_period(conn, spec: dict, refresh: bool = False) -> None:
             period,
             f"total_world_{flow}",
             refresh,
+            reporter_codes=reporters,
             cmdCode="TOTAL",
             flowCode=flow,
             partnerCode=0,
@@ -119,6 +184,8 @@ def load_period(conn, spec: dict, refresh: bool = False) -> None:
             period,
             f"ag2_world_{flow}",
             refresh,
+            reporter_codes=reporters,
+            chapters=chapters,
             cmdCode="AG2",
             flowCode=flow,
             partnerCode=0,

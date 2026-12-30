@@ -36,6 +36,7 @@ python3 -m venv .venv
 cd frontend && npm install && npm run build && cd ..
 cd backend && ../.venv/bin/python load_bounded.py
 # The bounded loader needs COMTRADE_API_KEY in the environment. It streams priority slices through the shared gate.
+# Keyed calls pin classic aggregates and page at 100,000 rows. A keyed slice is not truncated at 500 rows.
 # Use `../.venv/bin/python load_bounded.py --refresh` only when stored slices must be fetched again.
 ../.venv/bin/uvicorn app:app --host 0.0.0.0 --port 8000
 ```
