@@ -60,6 +60,10 @@ export type MetaPayload = {
   observation_count: number;
   truncated_slices: number;
   periods: PeriodInfo[];
+  aliases?: {
+    prior_month?: PeriodInfo;
+    prior_year?: PeriodInfo;
+  };
   volume_products: string[];
   notes: string[];
 };
@@ -102,8 +106,8 @@ export type CountryDetailPayload = {
   top_import_products: NamedValue[];
   yoy: {
     available: boolean;
-    prior_month: { period: PeriodInfo; imports: number | null; exports: number | null };
-    prior_year: { period: PeriodInfo; imports: number | null; exports: number | null };
+    prior_month: { period: PeriodInfo; imports: number | null; exports: number | null } | null;
+    prior_year: { period: PeriodInfo; imports: number | null; exports: number | null } | null;
     note: string;
   };
   notes: string[];
@@ -151,8 +155,8 @@ export type ProductDetailPayload = {
   top_partners: NamedValue[];
   yoy: {
     available: boolean;
-    prior_month: PeriodInfo;
-    prior_year: PeriodInfo;
+    prior_month: PeriodInfo | null;
+    prior_year: PeriodInfo | null;
     reporters: {
       code: number;
       iso3: string | null;

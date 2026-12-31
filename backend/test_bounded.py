@@ -211,7 +211,7 @@ def test_availability_commit_is_visible_before_later_slices(monkeypatch):
     from db import connect
 
     with get_conn() as conn:
-        conn.execute("DELETE FROM periods WHERE kind = 'test_commit'")
+        conn.execute("DELETE FROM periods WHERE freq = 'A' AND period = '2097'")
         reporters = store_availability(
             conn,
             {"kind": "test_commit", "freq": "A", "period": "2097", "label": "Test"},
@@ -219,10 +219,12 @@ def test_availability_commit_is_visible_before_later_slices(monkeypatch):
         )
         other = connect()
         try:
-            row = other.execute("SELECT reporter_count FROM periods WHERE kind = 'test_commit'").fetchone()
+            row = other.execute(
+                "SELECT reporter_count FROM periods WHERE freq = 'A' AND period = '2097'"
+            ).fetchone()
         finally:
             other.close()
-        conn.execute("DELETE FROM periods WHERE kind = 'test_commit'")
+        conn.execute("DELETE FROM periods WHERE freq = 'A' AND period = '2097'")
     assert reporters == [1, 2]
     assert row["reporter_count"] == 2
 

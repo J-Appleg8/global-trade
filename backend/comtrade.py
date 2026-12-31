@@ -177,6 +177,9 @@ def parse_obs(row: dict[str, Any]) -> tuple | None:
     value = row.get("primaryValue")
     qty = row.get("qty")
     net_wgt = row.get("netWgt")
+    classification = row.get("classificationCode")
+    if classification == "":
+        classification = None
     return (
         freq,
         period,
@@ -187,6 +190,7 @@ def parse_obs(row: dict[str, Any]) -> tuple | None:
         _optional_float(value),
         _optional_float(qty),
         _optional_float(net_wgt),
+        None if classification is None else str(classification),
     )
 
 

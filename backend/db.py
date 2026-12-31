@@ -8,6 +8,12 @@ DATABASE_URL = os.environ.get(
     "DATABASE_URL",
     "postgresql://trade:trade@127.0.0.1:5432/global_trade",
 )
+BACKEND_DIR = os.path.dirname(__file__)
+MIGRATIONS = (
+    (1, os.path.join(BACKEND_DIR, "schema.sql")),
+    (2, os.path.join(BACKEND_DIR, "migrations", "002_period_catalog.sql")),
+    (3, os.path.join(BACKEND_DIR, "migrations", "003_classification_code.sql")),
+)
 
 
 def connect():
@@ -27,9 +33,30 @@ def get_conn():
         conn.close()
 
 
+def _read_sql(path: str) -> str:
+    with open(path, encoding="utf-8") as fh:
+        return fh.read()
+
+
 def apply_schema():
-    schema_path = os.path.join(os.path.dirname(__file__), "schema.sql")
-    with open(schema_path, encoding="utf-8") as fh:
-        sql = fh.read()
     with get_conn() as conn:
-        conn.execute(sql)
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS schema_migrations (
+              version INTEGER PRIMARY KEY,
+              applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+            """
+        )
+        applied = {
+            row["version"]
+            for row in conn.execute("SELECT version FROM schema_migrations").fetchall()
+        }
+        for version, path in MIGRATIONS:
+            if version in applied:
+                continue
+            conn.execute(_read_sql(path))
+            conn.execute(
+                "INSERT INTO schema_migrations (version) VALUES (%s)",
+                (version,),
+            )

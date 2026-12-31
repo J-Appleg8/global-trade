@@ -255,13 +255,21 @@ export default function App() {
         <div className="controls">
           <div className="toggle" role="group" aria-label="Period">
             <button
-              className={period === "prior_month" || scrubberValue === "M:202611" ? "active" : ""}
+              className={
+                period === "prior_month" || scrubberValue === meta?.aliases?.prior_month?.id
+                  ? "active"
+                  : ""
+              }
               onClick={() => setPeriod("prior_month")}
             >
               Prior month
             </button>
             <button
-              className={period === "prior_year" || scrubberValue === "A:2025" ? "active" : ""}
+              className={
+                period === "prior_year" || scrubberValue === meta?.aliases?.prior_year?.id
+                  ? "active"
+                  : ""
+              }
               onClick={() => setPeriod("prior_year")}
             >
               Prior year

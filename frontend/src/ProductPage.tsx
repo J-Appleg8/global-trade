@@ -120,13 +120,17 @@ export default function ProductPage({ code }: { code: string }) {
         </label>
         <div className="toggle" role="group" aria-label="Period">
           <button
-            className={period === "prior_month" || period === "M:202611" ? "active" : ""}
+            className={
+              period === "prior_month" || period === data?.yoy.prior_month?.id ? "active" : ""
+            }
             onClick={() => go("prior_month", flow)}
           >
             Prior month
           </button>
           <button
-            className={period === "prior_year" || period === "A:2025" ? "active" : ""}
+            className={
+              period === "prior_year" || period === data?.yoy.prior_year?.id ? "active" : ""
+            }
             onClick={() => go("prior_year", flow)}
           >
             Prior year
@@ -227,8 +231,8 @@ export default function ProductPage({ code }: { code: string }) {
                 <thead>
                   <tr>
                     <th>Reporter</th>
-                    <th>{data.yoy.prior_month.label}</th>
-                    <th>{data.yoy.prior_year.label}</th>
+                    <th>{data.yoy.prior_month?.label}</th>
+                    <th>{data.yoy.prior_year?.label}</th>
                   </tr>
                 </thead>
                 <tbody>

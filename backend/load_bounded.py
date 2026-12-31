@@ -19,7 +19,7 @@ BOUNDED_PERIODS = [
         "kind": "prior_year",
         "freq": "A",
         "period": "2025",
-        "label": "Prior year (2025)",
+        "label": "Year 2025",
     },
     {
         "kind": "prior_month",
@@ -39,8 +39,8 @@ def store_availability(conn, spec: dict, refresh: bool = False) -> list[int]:
     freq = spec["freq"]
     period = spec["period"]
     stored = conn.execute(
-        "SELECT reporter_count FROM periods WHERE kind = %s AND freq = %s AND period = %s",
-        (spec["kind"], freq, period),
+        "SELECT reporter_count FROM periods WHERE freq = %s AND period = %s",
+        (freq, period),
     ).fetchone()
     if stored and not refresh:
         print(f"availability {freq} {period}: skip stored period")
@@ -58,15 +58,13 @@ def store_availability(conn, spec: dict, refresh: bool = False) -> list[int]:
     reporter_codes = sorted({int(row["reporterCode"]) for row in reporters})
     conn.execute(
         """
-        INSERT INTO periods (kind, freq, period, label, reporter_count)
-        VALUES (%s, %s, %s, %s, %s)
-        ON CONFLICT (kind) DO UPDATE SET
-          freq = EXCLUDED.freq,
-          period = EXCLUDED.period,
+        INSERT INTO periods (freq, period, label, reporter_count)
+        VALUES (%s, %s, %s, %s)
+        ON CONFLICT (freq, period) DO UPDATE SET
           label = EXCLUDED.label,
           reporter_count = EXCLUDED.reporter_count
         """,
-        (spec["kind"], freq, period, spec["label"], len(reporter_codes)),
+        (freq, period, spec["label"], len(reporter_codes)),
     )
     conn.commit()
     print(f"availability {freq} {period}: {len(reporter_codes)} reporters")

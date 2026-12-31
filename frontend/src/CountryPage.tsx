@@ -120,13 +120,21 @@ export default function CountryPage({ code }: { code: number }) {
         </label>
         <div className="toggle" role="group" aria-label="Period">
           <button
-            className={period === "prior_month" || period === "M:202611" ? "active" : ""}
+            className={
+              period === "prior_month" || period === data?.yoy.prior_month?.period.id
+                ? "active"
+                : ""
+            }
             onClick={() => changePeriod("prior_month")}
           >
             Prior month
           </button>
           <button
-            className={period === "prior_year" || period === "A:2025" ? "active" : ""}
+            className={
+              period === "prior_year" || period === data?.yoy.prior_year?.period.id
+                ? "active"
+                : ""
+            }
             onClick={() => changePeriod("prior_year")}
           >
             Prior year
@@ -235,14 +243,14 @@ export default function CountryPage({ code }: { code: number }) {
                 </thead>
                 <tbody>
                   <tr>
-                    <td>{data.yoy.prior_month.period.label}</td>
-                    <td>{formatUsd(data.yoy.prior_month.imports)}</td>
-                    <td>{formatUsd(data.yoy.prior_month.exports)}</td>
+                    <td>{data.yoy.prior_month?.period.label}</td>
+                    <td>{formatUsd(data.yoy.prior_month?.imports ?? null)}</td>
+                    <td>{formatUsd(data.yoy.prior_month?.exports ?? null)}</td>
                   </tr>
                   <tr>
-                    <td>{data.yoy.prior_year.period.label}</td>
-                    <td>{formatUsd(data.yoy.prior_year.imports)}</td>
-                    <td>{formatUsd(data.yoy.prior_year.exports)}</td>
+                    <td>{data.yoy.prior_year?.period.label}</td>
+                    <td>{formatUsd(data.yoy.prior_year?.imports ?? null)}</td>
+                    <td>{formatUsd(data.yoy.prior_year?.exports ?? null)}</td>
                   </tr>
                 </tbody>
               </table>

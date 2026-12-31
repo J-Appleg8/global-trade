@@ -30,12 +30,37 @@ def test_apply_schema_adds_constraints_without_dropping_rows():
     with get_conn() as conn:
         before = conn.execute("SELECT COUNT(*) AS n FROM trade_obs").fetchone()["n"]
         names = constraint_names(conn)
+        versions = [
+            row["version"]
+            for row in conn.execute(
+                "SELECT version FROM schema_migrations ORDER BY version"
+            ).fetchall()
+        ]
+        period_pk = conn.execute(
+            """
+            SELECT a.attname
+            FROM pg_index i
+            JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
+            WHERE i.indrelid = 'periods'::regclass AND i.indisprimary
+            ORDER BY a.attnum
+            """
+        ).fetchall()
+        classification = conn.execute(
+            """
+            SELECT is_nullable
+            FROM information_schema.columns
+            WHERE table_name = 'trade_obs' AND column_name = 'classification_code'
+            """
+        ).fetchone()
     apply_schema()
     with get_conn() as conn:
         after = conn.execute("SELECT COUNT(*) AS n FROM trade_obs").fetchone()["n"]
         again = constraint_names(conn)
     assert CONSTRAINTS <= names
     assert CONSTRAINTS <= again
+    assert versions == [1, 2, 3]
+    assert [row["attname"] for row in period_pk] == ["freq", "period"]
+    assert classification["is_nullable"] == "YES"
     assert after == before
 
 

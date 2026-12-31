@@ -35,13 +35,13 @@ def prior_periods(today: date | None = None) -> list[dict]:
             "kind": "prior_month",
             "freq": "M",
             "period": month_period,
-            "label": f"Prior month ({month_label})",
+            "label": month_label,
         },
         {
             "kind": "prior_year",
             "freq": "A",
             "period": year_period,
-            "label": f"Prior year ({year_period})",
+            "label": f"Year {year_period}",
         },
     ]
 
@@ -55,13 +55,14 @@ def upsert_obs(conn, rows: list[dict]) -> int:
             """
             INSERT INTO trade_obs (
               freq, period, reporter_code, partner_code, flow_code, cmd_code,
-              primary_value, qty, net_wgt
-            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+              primary_value, qty, net_wgt, classification_code
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (freq, period, reporter_code, partner_code, flow_code, cmd_code)
             DO UPDATE SET
               primary_value = EXCLUDED.primary_value,
               qty = EXCLUDED.qty,
-              net_wgt = EXCLUDED.net_wgt
+              net_wgt = EXCLUDED.net_wgt,
+              classification_code = COALESCE(EXCLUDED.classification_code, trade_obs.classification_code)
             """,
             parsed,
         )
@@ -197,23 +198,21 @@ def ingest_period(conn, spec: dict, refresh: bool = False):
     period = spec["period"]
     print(f"ingest {spec['kind']} {freq} {period}")
     stored_period = conn.execute(
-        "SELECT reporter_count FROM periods WHERE kind = %s AND freq = %s AND period = %s",
-        (spec["kind"], freq, period),
+        "SELECT reporter_count FROM periods WHERE freq = %s AND period = %s",
+        (freq, period),
     ).fetchone()
     if refresh or not stored_period:
         reporters = availability(freq, period)
         reporter_codes = sorted({int(row["reporterCode"]) for row in reporters})
         conn.execute(
             """
-            INSERT INTO periods (kind, freq, period, label, reporter_count)
-            VALUES (%s, %s, %s, %s, %s)
-            ON CONFLICT (kind) DO UPDATE SET
-              freq = EXCLUDED.freq,
-              period = EXCLUDED.period,
+            INSERT INTO periods (freq, period, label, reporter_count)
+            VALUES (%s, %s, %s, %s)
+            ON CONFLICT (freq, period) DO UPDATE SET
               label = EXCLUDED.label,
               reporter_count = EXCLUDED.reporter_count
             """,
-            (spec["kind"], freq, period, spec["label"], len(reporter_codes)),
+            (freq, period, spec["label"], len(reporter_codes)),
         )
     else:
         reporter_codes = stored_reporters(conn, freq, period)

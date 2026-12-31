@@ -44,11 +44,49 @@ def startup():
     apply_schema()
 
 
-def period_row(conn, kind: str) -> dict:
-    row = conn.execute("SELECT * FROM periods WHERE kind = %s", (kind,)).fetchone()
+def catalog_period(conn, freq: str, period: str) -> dict | None:
+    return conn.execute(
+        """
+        SELECT freq, period, label, reporter_count
+        FROM periods
+        WHERE freq = %s AND period = %s
+        """,
+        (freq, period),
+    ).fetchone()
+
+
+def latest_period(conn, freq: str) -> dict | None:
+    return conn.execute(
+        """
+        SELECT freq, period, label, reporter_count
+        FROM periods
+        WHERE freq = %s
+        ORDER BY period DESC
+        LIMIT 1
+        """,
+        (freq,),
+    ).fetchone()
+
+
+def alias_period(conn, kind: str) -> dict:
+    freq = "M" if kind == "prior_month" else "A"
+    row = latest_period(conn, freq)
     if not row:
         raise HTTPException(status_code=503, detail="Trade slices are not loaded yet")
     return row
+
+
+def period_payload(conn, stored: dict | None, freq: str, period: str, kind: str | None) -> dict:
+    reporter_count = stored_reporter_count(conn, freq, period)
+    return {
+        "kind": kind,
+        "id": f"{freq}:{period}",
+        "freq": freq,
+        "period": period,
+        "label": stored["label"] if stored else period_label(freq, period),
+        "reporter_count": stored["reporter_count"] if stored else reporter_count,
+        "available": reporter_count > 0,
+    }
 
 
 def period_label(freq: str, period: str) -> str:
@@ -86,27 +124,15 @@ def stored_reporter_count(conn, freq: str, period: str) -> int:
 
 def resolve_period(conn, token: str) -> dict:
     kind, freq, period = parse_period_token(token)
-    stored = None
     if kind:
-        stored = period_row(conn, kind)
-        freq = stored["freq"]
-        period = stored["period"]
-    else:
-        stored = conn.execute(
-            "SELECT * FROM periods WHERE freq = %s AND period = %s",
-            (freq, period),
-        ).fetchone()
-    reporter_count = stored_reporter_count(conn, freq, period)
-    available = reporter_count > 0
-    return {
-        "kind": stored["kind"] if stored else None,
-        "id": f"{freq}:{period}",
-        "freq": freq,
-        "period": period,
-        "label": stored["label"] if stored else period_label(freq, period),
-        "reporter_count": stored["reporter_count"] if stored else reporter_count,
-        "available": available,
-    }
+        stored = alias_period(conn, kind)
+        return period_payload(conn, stored, stored["freq"], stored["period"], kind)
+    stored = catalog_period(conn, freq, period)
+    latest = latest_period(conn, freq)
+    alias = None
+    if latest and latest["period"] == period:
+        alias = "prior_month" if freq == "M" else "prior_year"
+    return period_payload(conn, stored, freq, period, alias)
 
 
 def timeline_stops(conn) -> list[dict]:
@@ -238,8 +264,17 @@ def stored_partners(conn, freq: str, period: str, reporter: int, flow: str, cmd_
 
 
 def country_yoy(conn, reporter: int) -> dict:
-    month = period_row(conn, "prior_month")
-    year = period_row(conn, "prior_year")
+    month_row = latest_period(conn, "M")
+    year_row = latest_period(conn, "A")
+    if not month_row or not year_row:
+        return {
+            "available": False,
+            "prior_month": None,
+            "prior_year": None,
+            "note": "Year-over-year comparison needs reporter totals in both the prior month and the prior year.",
+        }
+    month = period_payload(conn, month_row, month_row["freq"], month_row["period"], "prior_month")
+    year = period_payload(conn, year_row, year_row["freq"], year_row["period"], "prior_year")
     month_totals = flow_totals(conn, month["freq"], month["period"], reporter)
     year_totals = flow_totals(conn, year["freq"], year["period"], reporter)
     month_present = month_totals["imports"] is not None or month_totals["exports"] is not None
@@ -258,8 +293,18 @@ def country_yoy(conn, reporter: int) -> dict:
 
 
 def product_yoy(conn, countries: dict[int, dict], cmd_code: str, flow: str) -> dict:
-    month = period_row(conn, "prior_month")
-    year = period_row(conn, "prior_year")
+    month_row = latest_period(conn, "M")
+    year_row = latest_period(conn, "A")
+    if not month_row or not year_row:
+        return {
+            "available": False,
+            "prior_month": None,
+            "prior_year": None,
+            "reporters": [],
+            "note": "Year-over-year comparison needs this product in both the prior month and the prior year.",
+        }
+    month = period_payload(conn, month_row, month_row["freq"], month_row["period"], "prior_month")
+    year = period_payload(conn, year_row, year_row["freq"], year_row["period"], "prior_year")
     rows = conn.execute(
         """
         SELECT m.reporter_code,
@@ -312,8 +357,19 @@ def product_yoy(conn, countries: dict[int, dict], cmd_code: str, flow: str) -> d
 def meta():
     with get_conn() as conn:
         periods = conn.execute(
-            "SELECT kind, freq, period, label, reporter_count FROM periods ORDER BY kind"
+            """
+            SELECT freq, period, label, reporter_count
+            FROM periods
+            ORDER BY freq, period
+            """
         ).fetchall()
+        aliases = {}
+        for kind, freq in (("prior_month", "M"), ("prior_year", "A")):
+            latest = latest_period(conn, freq)
+            if latest:
+                aliases[kind] = period_payload(
+                    conn, latest, latest["freq"], latest["period"], kind
+                )
         totals = conn.execute("SELECT COUNT(*) AS n FROM trade_obs").fetchone()
         truncated = conn.execute(
             "SELECT COUNT(*) AS n FROM slice_index WHERE truncated"
@@ -323,7 +379,18 @@ def meta():
         "preview_cap": 500,
         "observation_count": totals["n"] if totals else 0,
         "truncated_slices": truncated["n"] if truncated else 0,
-        "periods": periods,
+        "periods": [
+            {
+                "kind": None,
+                "id": f"{row['freq']}:{row['period']}",
+                "freq": row["freq"],
+                "period": row["period"],
+                "label": row["label"],
+                "reporter_count": row["reporter_count"],
+            }
+            for row in periods
+        ],
+        "aliases": aliases,
         "volume_products": VOLUME_HS6,
         "notes": [
             "Preview calls return at most 500 rows and need no API key.",
