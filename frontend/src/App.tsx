@@ -387,6 +387,24 @@ export default function App() {
           {bilateral?.truncated ? <p>Partner preview hit the 500-row cap.</p> : null}
           {loading ? <p>Loading stored slices…</p> : null}
           {error ? <p className="error">{error}</p> : null}
+          <p className="page-links">
+            <button
+              className="linkish"
+              onClick={() =>
+                navigate(
+                  `/balance?reporter=${selected?.code || 842}&period=${period}`,
+                )
+              }
+            >
+              Deficit or surplus by partner
+            </button>
+            <button
+              className="linkish"
+              onClick={() => navigate(`/top-partners?period=${period}`)}
+            >
+              Top trading partners
+            </button>
+          </p>
           <ul className="notes">
             {(meta?.notes || []).map((note) => (
               <li key={note}>{note}</li>

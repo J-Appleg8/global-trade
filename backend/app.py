@@ -263,6 +263,139 @@ def stored_partners(conn, freq: str, period: str, reporter: int, flow: str, cmd_
     ).fetchall()
 
 
+def partner_slice_row(conn, freq: str, period: str, reporter: int, flow: str) -> dict | None:
+    return conn.execute(
+        """
+        SELECT row_count, truncated FROM slice_index
+        WHERE freq = %s AND period = %s AND slice_key = %s
+        """,
+        (freq, period, f"partners_{reporter}_{flow}"),
+    ).fetchone()
+
+
+def partner_flow_present(conn, freq: str, period: str, reporter: int, flow: str) -> bool:
+    row = conn.execute(
+        """
+        SELECT 1 FROM trade_obs
+        WHERE freq = %s AND period = %s AND reporter_code = %s
+          AND flow_code = %s AND cmd_code = 'TOTAL' AND partner_code <> 0
+        LIMIT 1
+        """,
+        (freq, period, reporter, flow),
+    ).fetchone()
+    return row is not None
+
+
+def partner_slice_status(conn, freq: str, period: str, reporter: int) -> dict:
+    export_present = partner_flow_present(conn, freq, period, reporter, "X")
+    import_present = partner_flow_present(conn, freq, period, reporter, "M")
+    export_slice = partner_slice_row(conn, freq, period, reporter, "X")
+    import_slice = partner_slice_row(conn, freq, period, reporter, "M")
+    missing_flows = []
+    if not export_present:
+        missing_flows.append("export")
+    if not import_present:
+        missing_flows.append("import")
+    available = export_present and import_present
+    if available:
+        message = None
+    elif missing_flows == ["export", "import"]:
+        message = "No stored partner slice for this reporter and period."
+    elif missing_flows == ["export"]:
+        message = "No stored partner export slice for this reporter and period."
+    else:
+        message = "No stored partner import slice for this reporter and period."
+    return {
+        "available": available,
+        "export_present": export_present,
+        "import_present": import_present,
+        "truncated": bool(
+            (export_slice and export_slice["truncated"])
+            or (import_slice and import_slice["truncated"])
+        ),
+        "message": message,
+    }
+
+
+def named_country(countries: dict[int, dict], code: int) -> dict | None:
+    country = countries.get(code)
+    if not country or country["is_group"]:
+        return None
+    return country
+
+
+def partner_balance_rows(conn, countries: dict[int, dict], freq: str, period: str, reporter: int) -> list[dict]:
+    rows = conn.execute(
+        """
+        SELECT partner_code,
+               SUM(CASE WHEN flow_code = 'X' THEN COALESCE(primary_value, 0) ELSE 0 END) AS exports,
+               SUM(CASE WHEN flow_code = 'M' THEN COALESCE(primary_value, 0) ELSE 0 END) AS imports
+        FROM trade_obs
+        WHERE freq = %s AND period = %s AND reporter_code = %s
+          AND cmd_code = 'TOTAL' AND partner_code <> 0
+        GROUP BY partner_code
+        """,
+        (freq, period, reporter),
+    ).fetchall()
+    partners = []
+    for row in rows:
+        country = named_country(countries, row["partner_code"])
+        if not country:
+            continue
+        exports = row["exports"] or 0
+        imports = row["imports"] or 0
+        partners.append(
+            {
+                "code": row["partner_code"],
+                "iso3": country["iso3"],
+                "name": country["name"],
+                "exports": exports,
+                "imports": imports,
+                "balance": exports - imports,
+            }
+        )
+    partners.sort(key=lambda item: item["balance"], reverse=True)
+    return partners
+
+
+def top_partner_rows(conn, countries: dict[int, dict], freq: str, period: str) -> list[dict]:
+    rows = conn.execute(
+        """
+        SELECT reporter_code, partner_code,
+               SUM(CASE WHEN flow_code = 'X' THEN COALESCE(primary_value, 0) ELSE 0 END) AS exports,
+               SUM(CASE WHEN flow_code = 'M' THEN COALESCE(primary_value, 0) ELSE 0 END) AS imports,
+               SUM(COALESCE(primary_value, 0)) AS total_trade
+        FROM trade_obs
+        WHERE freq = %s AND period = %s AND cmd_code = 'TOTAL' AND partner_code <> 0
+        GROUP BY reporter_code, partner_code
+        """,
+        (freq, period),
+    ).fetchall()
+    best: dict[int, dict] = {}
+    for row in rows:
+        reporter = named_country(countries, row["reporter_code"])
+        partner = named_country(countries, row["partner_code"])
+        if not reporter or not partner:
+            continue
+        total_trade = row["total_trade"] or 0
+        current = best.get(row["reporter_code"])
+        if current is None or total_trade > current["total_trade"]:
+            best[row["reporter_code"]] = {
+                "reporter_code": row["reporter_code"],
+                "reporter_iso3": reporter["iso3"],
+                "reporter_name": reporter["name"],
+                "partner_code": row["partner_code"],
+                "partner_iso3": partner["iso3"],
+                "partner_name": partner["name"],
+                "exports": row["exports"] or 0,
+                "imports": row["imports"] or 0,
+                "total_trade": total_trade,
+            }
+    ranked = list(best.values())
+    ranked.sort(key=lambda item: item["reporter_name"])
+    return ranked
+
+
 def country_yoy(conn, reporter: int) -> dict:
     month_row = latest_period(conn, "M")
     year_row = latest_period(conn, "A")
@@ -971,6 +1104,61 @@ def bilateral(
         "flow": flow,
         "truncated": bool(slice_row and slice_row["truncated"]),
         "partners": partners,
+    }
+
+
+@app.get("/api/balance")
+def partner_balance(reporter: int, period: str = Query("prior_year")):
+    with get_conn() as conn:
+        spec = resolve_period(conn, period)
+        countries = country_lookup(conn)
+        country = named_country(countries, reporter)
+        if not country:
+            raise HTTPException(status_code=404, detail="Unknown reporter")
+        status = partner_slice_status(conn, spec["freq"], spec["period"], reporter)
+        partners = (
+            partner_balance_rows(conn, countries, spec["freq"], spec["period"], reporter)
+            if status["available"]
+            else []
+        )
+    return {
+        "source": "UN Comtrade",
+        "period": spec,
+        "reporter": {
+            "code": reporter,
+            "name": country["name"],
+            "iso3": country["iso3"],
+        },
+        "available": status["available"],
+        "truncated": status["truncated"],
+        "message": status["message"],
+        "partners": partners,
+        "notes": [
+            "Balance is stored TOTAL exports minus stored TOTAL imports for each partner.",
+            "The ranking uses partner rows already in Postgres. It does not call Comtrade.",
+        ],
+    }
+
+
+@app.get("/api/top-partners")
+def top_partners(period: str = Query("prior_year")):
+    with get_conn() as conn:
+        spec = resolve_period(conn, period)
+        countries = country_lookup(conn)
+        reporters = top_partner_rows(conn, countries, spec["freq"], spec["period"])
+        available = bool(reporters)
+    return {
+        "source": "UN Comtrade",
+        "period": spec,
+        "available": available,
+        "message": None
+        if available
+        else "No stored partner slices for this period.",
+        "reporters": reporters,
+        "notes": [
+            "Each reporter is listed only when partner rows are stored for that period.",
+            "The top partner is the country with the largest stored TOTAL exports plus imports.",
+        ],
     }
 
 

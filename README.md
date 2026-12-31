@@ -52,6 +52,8 @@ Every Comtrade call goes through the shared Postgres gate in `backend/comtrade.p
 - HS chapter values used for the top product heatmaps
 - Net weight for a small HS6 bulk-product basket used as export volume
 - Partner totals already stored in Postgres
+- Deficit or surplus by partner for a reporter and period
+- Top trading partner for each reporter that has partner rows
 - Country pages with import and export totals, top partners, and top HS chapters
 - Product pages with top reporters for a stored HS code
 - A stored-period comparison when both the prior month and prior year have rows
@@ -59,6 +61,6 @@ Every Comtrade call goes through the shared Postgres gate in `backend/comtrade.p
 
 ## Preview limits
 
-Preview stops at 500 rows. A wide HS6 extract is incomplete, so this proof of concept does not store HS6 product matrices. Calendar prior-month coverage can be thin because Comtrade publication lags. Missing reporters stay gray on the map. The time scrubber includes months and years around the stored periods. A period with no stored rows is labeled missing and does not raise an error. Partner rows currently exist only for USA 2025 TOTAL trade. HS partner rows are not stored. Only Switzerland has reporter totals in both stored periods. A month and a year are different lengths, so the comparison is not a like-for-like annual rate.
+Preview stops at 500 rows. A wide HS6 extract is incomplete, so this proof of concept does not store HS6 product matrices. Calendar prior-month coverage can be thin because Comtrade publication lags. Missing reporters stay gray on the map. The time scrubber includes months and years around the stored periods. A period with no stored rows is labeled missing and does not raise an error. Partner TOTAL rows are stored for USA and China in 2025, and for Switzerland in November 2026. HS partner rows are not stored. A missing partner slice is labeled on the balance and top-partner views. Only Switzerland has reporter totals in both stored periods. A month and a year are different lengths, so the comparison is not a like-for-like annual rate.
 
 Source: UN Comtrade.

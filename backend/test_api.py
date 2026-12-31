@@ -66,6 +66,54 @@ def test_bilateral_partners_for_usa_reads_stored_rows():
     assert response.status_code == 200
     body = response.json()
     assert body["source"] == "UN Comtrade"
+    assert body["partners"]
+    assert stored_count() == before
+
+
+def test_balance_ranks_usa_partners_by_exports_minus_imports():
+    before = stored_count()
+    response = client.get("/api/balance", params={"reporter": 842, "period": "prior_year"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["available"] is True
+    assert body["message"] is None
+    partners = body["partners"]
+    assert partners
+    balances = [row["balance"] for row in partners]
+    assert balances == sorted(balances, reverse=True)
+    assert partners[0]["balance"] == partners[0]["exports"] - partners[0]["imports"]
+    missing = client.get("/api/balance", params={"reporter": 842, "period": "prior_month"})
+    assert missing.status_code == 200
+    missing_body = missing.json()
+    assert missing_body["available"] is False
+    assert missing_body["partners"] == []
+    assert missing_body["message"] == "No stored partner slice for this reporter and period."
+    assert stored_count() == before
+
+
+def test_top_partners_lists_reporters_with_stored_partner_rows():
+    before = stored_count()
+    year = client.get("/api/top-partners", params={"period": "prior_year"})
+    assert year.status_code == 200
+    year_body = year.json()
+    assert year_body["available"] is True
+    names = {row["reporter_name"] for row in year_body["reporters"]}
+    assert "USA" in names
+    assert "China" in names
+    for row in year_body["reporters"]:
+        assert row["total_trade"] == row["exports"] + row["imports"]
+        assert row["partner_name"]
+    month = client.get("/api/top-partners", params={"period": "prior_month"})
+    assert month.status_code == 200
+    month_body = month.json()
+    assert month_body["available"] is True
+    assert [row["reporter_name"] for row in month_body["reporters"]] == ["Switzerland"]
+    empty = client.get("/api/top-partners", params={"period": "M:202610"})
+    assert empty.status_code == 200
+    empty_body = empty.json()
+    assert empty_body["available"] is False
+    assert empty_body["reporters"] == []
+    assert empty_body["message"] == "No stored partner slices for this period."
     assert stored_count() == before
 
 

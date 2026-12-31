@@ -77,6 +77,47 @@ export type BilateralPayload = {
   partners: { code: number; iso3: string | null; name: string; value: number | null }[];
 };
 
+export type BalancePartner = {
+  code: number;
+  iso3: string | null;
+  name: string;
+  exports: number;
+  imports: number;
+  balance: number;
+};
+
+export type BalancePayload = {
+  source: string;
+  period: PeriodInfo;
+  reporter: { code: number; name: string; iso3: string | null };
+  available: boolean;
+  truncated: boolean;
+  message: string | null;
+  partners: BalancePartner[];
+  notes: string[];
+};
+
+export type TopPartnerRow = {
+  reporter_code: number;
+  reporter_iso3: string | null;
+  reporter_name: string;
+  partner_code: number;
+  partner_iso3: string | null;
+  partner_name: string;
+  exports: number;
+  imports: number;
+  total_trade: number;
+};
+
+export type TopPartnersPayload = {
+  source: string;
+  period: PeriodInfo;
+  available: boolean;
+  message: string | null;
+  reporters: TopPartnerRow[];
+  notes: string[];
+};
+
 export type NamedValue = {
   code: number | string;
   iso3?: string | null;
@@ -221,6 +262,19 @@ export function fetchBilateral(reporter: number, period: PeriodKind, flow: Flow)
     flow,
   });
   return readJson<BilateralPayload>(`/api/bilateral?${params}`);
+}
+
+export function fetchBalance(reporter: number, period: PeriodKind) {
+  const params = new URLSearchParams({
+    reporter: String(reporter),
+    period,
+  });
+  return readJson<BalancePayload>(`/api/balance?${params}`);
+}
+
+export function fetchTopPartners(period: PeriodKind) {
+  const params = new URLSearchParams({ period });
+  return readJson<TopPartnersPayload>(`/api/top-partners?${params}`);
 }
 
 export function fetchCatalog() {

@@ -178,6 +178,21 @@ export default function CountryPage({ code }: { code: number }) {
             </section>
           )}
 
+          <p className="page-links">
+            <button
+              className="linkish"
+              onClick={() => navigate(`/balance?reporter=${code}&period=${period}`)}
+            >
+              Deficit or surplus by partner
+            </button>
+            <button
+              className="linkish"
+              onClick={() => navigate(`/top-partners?period=${period}`)}
+            >
+              Top trading partners
+            </button>
+          </p>
+
           <div className="detail-grid">
             <RankTable
               title="Top export partners"
