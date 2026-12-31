@@ -45,7 +45,7 @@ Every Comtrade call goes through the shared Postgres gate in `backend/comtrade.p
 
 ## What is stored
 
-- Country and HS chapter names
+- Country and HS chapter names. `trade_obs` references those tables, and `freq`, `flow_code`, and `partner_code` are checked.
 - World totals by reporter for the prior calendar month and prior calendar year
 - HS chapter values used for the top product heatmaps
 - Net weight for a small HS6 bulk-product basket used as export volume

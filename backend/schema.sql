@@ -31,7 +31,13 @@ CREATE TABLE IF NOT EXISTS trade_obs (
   primary_value DOUBLE PRECISION,
   qty DOUBLE PRECISION,
   net_wgt DOUBLE PRECISION,
-  PRIMARY KEY (freq, period, reporter_code, partner_code, flow_code, cmd_code)
+  PRIMARY KEY (freq, period, reporter_code, partner_code, flow_code, cmd_code),
+  CONSTRAINT trade_obs_freq_check CHECK (freq IN ('A', 'M')),
+  CONSTRAINT trade_obs_flow_code_check CHECK (flow_code IN ('X', 'M')),
+  CONSTRAINT trade_obs_partner_code_check CHECK (partner_code >= 0),
+  CONSTRAINT trade_obs_reporter_fk FOREIGN KEY (reporter_code) REFERENCES countries (code),
+  CONSTRAINT trade_obs_partner_fk FOREIGN KEY (partner_code) REFERENCES countries (code),
+  CONSTRAINT trade_obs_cmd_fk FOREIGN KEY (cmd_code) REFERENCES hs_codes (code)
 );
 
 CREATE TABLE IF NOT EXISTS slice_index (
@@ -60,3 +66,92 @@ CREATE TABLE IF NOT EXISTS comtrade_gate (
 INSERT INTO comtrade_gate (id, last_call_at, day, call_count)
 VALUES (1, NULL, (NOW() AT TIME ZONE 'UTC')::date, 0)
 ON CONFLICT (id) DO NOTHING;
+
+DO $$
+DECLARE
+  bad TEXT;
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'trade_obs_freq_check' AND conrelid = 'trade_obs'::regclass
+  ) THEN
+    SELECT string_agg(DISTINCT freq, ', ' ORDER BY freq) INTO bad
+    FROM trade_obs
+    WHERE freq NOT IN ('A', 'M');
+    IF bad IS NOT NULL THEN
+      RAISE EXCEPTION 'trade_obs.freq violates check: %', bad;
+    END IF;
+    ALTER TABLE trade_obs
+      ADD CONSTRAINT trade_obs_freq_check CHECK (freq IN ('A', 'M'));
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'trade_obs_flow_code_check' AND conrelid = 'trade_obs'::regclass
+  ) THEN
+    SELECT string_agg(DISTINCT flow_code, ', ' ORDER BY flow_code) INTO bad
+    FROM trade_obs
+    WHERE flow_code NOT IN ('X', 'M');
+    IF bad IS NOT NULL THEN
+      RAISE EXCEPTION 'trade_obs.flow_code violates check: %', bad;
+    END IF;
+    ALTER TABLE trade_obs
+      ADD CONSTRAINT trade_obs_flow_code_check CHECK (flow_code IN ('X', 'M'));
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'trade_obs_partner_code_check' AND conrelid = 'trade_obs'::regclass
+  ) THEN
+    SELECT string_agg(DISTINCT partner_code::text, ', ' ORDER BY partner_code::text) INTO bad
+    FROM trade_obs
+    WHERE partner_code < 0;
+    IF bad IS NOT NULL THEN
+      RAISE EXCEPTION 'trade_obs.partner_code violates check: %', bad;
+    END IF;
+    ALTER TABLE trade_obs
+      ADD CONSTRAINT trade_obs_partner_code_check CHECK (partner_code >= 0);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'trade_obs_reporter_fk' AND conrelid = 'trade_obs'::regclass
+  ) THEN
+    SELECT string_agg(DISTINCT reporter_code::text, ', ' ORDER BY reporter_code::text) INTO bad
+    FROM trade_obs t
+    WHERE NOT EXISTS (SELECT 1 FROM countries c WHERE c.code = t.reporter_code);
+    IF bad IS NOT NULL THEN
+      RAISE EXCEPTION 'trade_obs.reporter_code missing from countries: %', bad;
+    END IF;
+    ALTER TABLE trade_obs
+      ADD CONSTRAINT trade_obs_reporter_fk FOREIGN KEY (reporter_code) REFERENCES countries (code);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'trade_obs_partner_fk' AND conrelid = 'trade_obs'::regclass
+  ) THEN
+    SELECT string_agg(DISTINCT partner_code::text, ', ' ORDER BY partner_code::text) INTO bad
+    FROM trade_obs t
+    WHERE NOT EXISTS (SELECT 1 FROM countries c WHERE c.code = t.partner_code);
+    IF bad IS NOT NULL THEN
+      RAISE EXCEPTION 'trade_obs.partner_code missing from countries: %', bad;
+    END IF;
+    ALTER TABLE trade_obs
+      ADD CONSTRAINT trade_obs_partner_fk FOREIGN KEY (partner_code) REFERENCES countries (code);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'trade_obs_cmd_fk' AND conrelid = 'trade_obs'::regclass
+  ) THEN
+    SELECT string_agg(DISTINCT cmd_code, ', ' ORDER BY cmd_code) INTO bad
+    FROM trade_obs t
+    WHERE NOT EXISTS (SELECT 1 FROM hs_codes h WHERE h.code = t.cmd_code);
+    IF bad IS NOT NULL THEN
+      RAISE EXCEPTION 'trade_obs.cmd_code missing from hs_codes: %', bad;
+    END IF;
+    ALTER TABLE trade_obs
+      ADD CONSTRAINT trade_obs_cmd_fk FOREIGN KEY (cmd_code) REFERENCES hs_codes (code);
+  END IF;
+END $$;

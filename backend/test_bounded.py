@@ -14,6 +14,26 @@ from load_bounded import (
 )
 
 
+def ensure_countries(conn, codes):
+    added = []
+    for code in codes:
+        row = conn.execute("SELECT 1 FROM countries WHERE code = %s", (code,)).fetchone()
+        if row:
+            continue
+        conn.execute(
+            "INSERT INTO countries (code, name, is_group) VALUES (%s, %s, FALSE)",
+            (code, f"Test {code}"),
+        )
+        added.append(code)
+    return added
+
+
+def drop_countries(conn, codes):
+    if not codes:
+        return
+    conn.execute("DELETE FROM countries WHERE code = ANY(%s)", (list(codes),))
+
+
 def test_require_key_stops_when_missing(monkeypatch):
     monkeypatch.delenv("COMTRADE_API_KEY", raising=False)
     with pytest.raises(MissingApiKey):
@@ -120,6 +140,7 @@ def test_full_page_splits_by_reporter(monkeypatch):
     monkeypatch.setattr("load_bounded.iter_keyed_csv", fake_iter)
     apply_schema()
     with get_conn() as conn:
+        added = ensure_countries(conn, [1, 2, 11, 12])
         stored = store_keyed_slice(
             conn,
             "A",
@@ -136,6 +157,7 @@ def test_full_page_splits_by_reporter(monkeypatch):
         ).fetchone()
         conn.execute("DELETE FROM trade_obs WHERE period = '2099'")
         conn.execute("DELETE FROM slice_index WHERE slice_key = 'test_page_split'")
+        drop_countries(conn, added)
     assert calls == [None, 11, 12]
     assert stored == 2
     assert status["truncated"] is False
@@ -159,6 +181,7 @@ def test_keyed_slice_over_500_is_not_truncated(monkeypatch):
     monkeypatch.setattr("load_bounded.iter_keyed_csv", fake_iter)
     apply_schema()
     with get_conn() as conn:
+        added = ensure_countries(conn, range(1, 601))
         store_keyed_slice(
             conn,
             "A",
@@ -174,6 +197,7 @@ def test_keyed_slice_over_500_is_not_truncated(monkeypatch):
         ).fetchone()
         conn.execute("DELETE FROM trade_obs WHERE period = '2098'")
         conn.execute("DELETE FROM slice_index WHERE slice_key = 'test_not_truncated'")
+        drop_countries(conn, added)
     assert status["row_count"] == 600
     assert status["truncated"] is False
 
@@ -225,6 +249,7 @@ def test_store_keyed_slice_pages_into_postgres(monkeypatch):
 
     monkeypatch.setattr("load_bounded.iter_keyed_csv", fake_iter)
     with get_conn() as conn:
+        added = ensure_countries(conn, [999001])
         conn.execute(
             "DELETE FROM slice_index WHERE freq = 'A' AND period = '2025' AND slice_key = 'test_total_world_X'"
         )
@@ -254,5 +279,6 @@ def test_store_keyed_slice_pages_into_postgres(monkeypatch):
         conn.execute(
             "DELETE FROM slice_index WHERE freq = 'A' AND period = '2025' AND slice_key = 'test_total_world_X'"
         )
+        drop_countries(conn, added)
     assert stored == 1
     assert again == 1
