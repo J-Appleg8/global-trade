@@ -1,6 +1,8 @@
+import os
+
 from fastapi.testclient import TestClient
 
-from app import app
+from app import DIST, app, resolved_build_file
 from comtrade import parse_obs
 
 client = TestClient(app)
@@ -257,6 +259,21 @@ def test_trend_endpoints_cover_stored_periods_without_writing():
     assert october["available"] is False
     assert october["missing"] is True
     assert stored_count() == before
+
+
+def test_build_file_stays_inside_dist():
+    asset = os.path.join(DIST, "countries.geojson")
+    assert resolved_build_file("countries.geojson") == os.path.realpath(asset)
+    outside = os.path.realpath(os.path.join(DIST, "..", "..", "backend", "app.py"))
+    assert resolved_build_file("../backend/app.py") is None
+    assert resolved_build_file(outside) is None
+    page = client.get("/countries.geojson")
+    assert page.status_code == 200
+    assert page.content[:1] in (b"{", b"[")
+    escaped = client.get("/../backend/app.py")
+    assert escaped.status_code == 200
+    assert b"World trade map" in escaped.content
+    assert b"def spa(" not in escaped.content
 
 
 def test_parse_obs_keeps_classification_code():

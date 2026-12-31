@@ -10,7 +10,7 @@ from db import apply_schema, get_conn
 from ingest import VOLUME_HS6
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-DIST = os.path.join(ROOT, "frontend", "dist")
+DIST = os.path.realpath(os.path.join(ROOT, "frontend", "dist"))
 
 app = FastAPI(title="Global trade map")
 app.add_middleware(
@@ -1350,12 +1350,24 @@ def top_partners(
     }
 
 
+def resolved_build_file(full_path: str) -> str | None:
+    build_root = os.path.realpath(DIST)
+    requested = os.path.realpath(os.path.join(build_root, full_path))
+    try:
+        inside = os.path.commonpath([build_root, requested]) == build_root
+    except ValueError:
+        inside = False
+    if not inside or not os.path.isfile(requested):
+        return None
+    return requested
+
+
 if os.path.isdir(DIST):
     app.mount("/assets", StaticFiles(directory=os.path.join(DIST, "assets")), name="assets")
 
     @app.get("/{full_path:path}")
     def spa(full_path: str):
-        candidate = os.path.join(DIST, full_path)
-        if full_path and os.path.isfile(candidate):
+        candidate = resolved_build_file(full_path) if full_path else None
+        if candidate:
             return FileResponse(candidate)
         return FileResponse(os.path.join(DIST, "index.html"))
