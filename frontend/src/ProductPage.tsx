@@ -12,6 +12,7 @@ import {
   type TimelineStop,
 } from "./api";
 import { navigate, queryParam } from "./nav";
+import Pager from "./Pager";
 import TimeScrubber from "./TimeScrubber";
 
 function periodFromQuery(): PeriodKind {
@@ -74,6 +75,7 @@ export default function ProductPage({ code }: { code: string }) {
   const [catalog, setCatalog] = useState<ProductsIndexPayload | null>(null);
   const [data, setData] = useState<ProductDetailPayload | null>(null);
   const [stops, setStops] = useState<TimelineStop[]>([]);
+  const [offset, setOffset] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -86,17 +88,18 @@ export default function ProductPage({ code }: { code: string }) {
   }, []);
 
   useEffect(() => {
-    fetchProduct(code, period, flow)
+    fetchProduct(code, period, flow, 50, offset)
       .then((payload) => {
         setData(payload);
         setError(null);
       })
       .catch((err: Error) => setError(err.message));
-  }, [code, period, flow]);
+  }, [code, period, flow, offset]);
 
   function go(nextPeriod: PeriodKind, nextFlow: Flow) {
     setPeriod(nextPeriod);
     setFlow(nextFlow);
+    setOffset(0);
     navigate(`/product/${code}?period=${nextPeriod}&flow=${nextFlow}`);
   }
 
@@ -252,6 +255,14 @@ export default function ProductPage({ code }: { code: string }) {
                   ))}
                 </tbody>
               </table>
+            ) : null}
+            {data.yoy.available ? (
+              <Pager
+                total={data.yoy.total || data.yoy.reporters.length}
+                limit={data.yoy.limit || 50}
+                offset={data.yoy.offset || 0}
+                onChange={setOffset}
+              />
             ) : null}
           </section>
 

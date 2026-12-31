@@ -10,6 +10,7 @@ import {
   type TimelineStop,
 } from "./api";
 import { navigate, queryParam } from "./nav";
+import Pager from "./Pager";
 import TimeScrubber from "./TimeScrubber";
 
 function periodFromQuery(): PeriodKind {
@@ -28,6 +29,7 @@ export default function BalancePage() {
   const [catalog, setCatalog] = useState<CatalogPayload | null>(null);
   const [data, setData] = useState<BalancePayload | null>(null);
   const [stops, setStops] = useState<TimelineStop[]>([]);
+  const [offset, setOffset] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -40,17 +42,18 @@ export default function BalancePage() {
   }, []);
 
   useEffect(() => {
-    fetchBalance(reporter, period)
+    fetchBalance(reporter, period, 50, offset)
       .then((payload) => {
         setData(payload);
         setError(null);
       })
       .catch((err: Error) => setError(err.message));
-  }, [reporter, period]);
+  }, [reporter, period, offset]);
 
   function open(nextReporter: number, nextPeriod: PeriodKind) {
     setReporter(nextReporter);
     setPeriod(nextPeriod);
+    setOffset(0);
     navigate(`/balance?reporter=${nextReporter}&period=${nextPeriod}`);
   }
 
@@ -137,7 +140,7 @@ export default function BalancePage() {
                 <tbody>
                   {data.partners.map((row, index) => (
                     <tr key={row.code}>
-                      <td>{index + 1}</td>
+                      <td>{data.offset + index + 1}</td>
                       <td>
                         <button
                           className="linkish"
@@ -155,6 +158,12 @@ export default function BalancePage() {
                   ))}
                 </tbody>
               </table>
+              <Pager
+                total={data.total}
+                limit={data.limit}
+                offset={data.offset}
+                onChange={setOffset}
+              />
             </section>
           )}
 

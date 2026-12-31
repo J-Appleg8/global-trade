@@ -46,10 +46,24 @@ def prior_periods(today: date | None = None) -> list[dict]:
     ]
 
 
+def ensure_period(conn, freq: str, period: str) -> None:
+    label = f"Year {period}" if freq == "A" else period
+    conn.execute(
+        """
+        INSERT INTO periods (freq, period, label, reporter_count)
+        VALUES (%s, %s, %s, 0)
+        ON CONFLICT (freq, period) DO NOTHING
+        """,
+        (freq, period, label),
+    )
+
+
 def upsert_obs(conn, rows: list[dict]) -> int:
     parsed = [item for item in (parse_obs(row) for row in rows) if item]
     if not parsed:
         return 0
+    for freq, period in {(item[0], item[1]) for item in parsed}:
+        ensure_period(conn, freq, period)
     with conn.cursor() as cur:
         cur.executemany(
             """
@@ -90,6 +104,7 @@ def mark_slice(
 ):
     if truncated is None:
         truncated = row_count >= PREVIEW_CAP
+    ensure_period(conn, freq, period)
     conn.execute(
         """
         INSERT INTO slice_index (freq, period, slice_key, row_count, truncated, fetched_at)

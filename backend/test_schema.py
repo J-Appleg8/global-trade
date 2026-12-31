@@ -11,6 +11,8 @@ CONSTRAINTS = {
     "trade_obs_reporter_fk",
     "trade_obs_partner_fk",
     "trade_obs_cmd_fk",
+    "trade_obs_period_fk",
+    "trade_obs_period_format_check",
 }
 
 
@@ -58,7 +60,30 @@ def test_apply_schema_adds_constraints_without_dropping_rows():
         again = constraint_names(conn)
     assert CONSTRAINTS <= names
     assert CONSTRAINTS <= again
-    assert versions == [1, 2, 3]
+    assert versions == [1, 2, 3, 4]
+    with get_conn() as conn:
+        value_type = conn.execute(
+            """
+            SELECT data_type
+            FROM information_schema.columns
+            WHERE table_name = 'trade_obs' AND column_name = 'primary_value'
+            """
+        ).fetchone()
+        cmd_index = conn.execute(
+            """
+            SELECT 1 FROM pg_indexes
+            WHERE tablename = 'trade_obs' AND indexname = 'trade_obs_cmd_idx'
+            """
+        ).fetchone()
+        slice_fk = conn.execute(
+            """
+            SELECT 1 FROM pg_constraint
+            WHERE conname = 'slice_index_period_fk'
+            """
+        ).fetchone()
+    assert value_type["data_type"] == "numeric"
+    assert cmd_index
+    assert slice_fk
     assert [row["attname"] for row in period_pk] == ["freq", "period"]
     assert classification["is_nullable"] == "YES"
     assert after == before
@@ -96,6 +121,13 @@ def test_trade_obs_rejects_invalid_codes():
             INSERT INTO countries (code, name, is_group)
             VALUES (999101, 'Schema test', FALSE)
             ON CONFLICT (code) DO NOTHING
+            """
+        )
+        conn.execute(
+            """
+            INSERT INTO periods (freq, period, label, reporter_count)
+            VALUES ('A', '2096', 'Year 2096', 0)
+            ON CONFLICT (freq, period) DO NOTHING
             """
         )
     reject(
@@ -138,6 +170,23 @@ def test_trade_obs_rejects_invalid_codes():
         """,
         psycopg.errors.ForeignKeyViolation,
     )
+    reject(
+        """
+        INSERT INTO trade_obs (
+          freq, period, reporter_code, partner_code, flow_code, cmd_code, primary_value
+        ) VALUES ('A', '20961', 999101, 0, 'X', 'TOTAL', 1)
+        """,
+        psycopg.errors.CheckViolation,
+    )
+    reject(
+        """
+        INSERT INTO trade_obs (
+          freq, period, reporter_code, partner_code, flow_code, cmd_code, primary_value
+        ) VALUES ('A', '2095', 999101, 0, 'X', 'TOTAL', 1)
+        """,
+        psycopg.errors.ForeignKeyViolation,
+    )
     with get_conn() as conn:
-        conn.execute("DELETE FROM trade_obs WHERE period = '2096'")
+        conn.execute("DELETE FROM trade_obs WHERE period IN ('2096', '2095', '20961')")
         conn.execute("DELETE FROM countries WHERE code = 999101")
+        conn.execute("DELETE FROM periods WHERE freq = 'A' AND period = '2096'")

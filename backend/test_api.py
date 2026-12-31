@@ -82,6 +82,14 @@ def test_balance_ranks_usa_partners_by_exports_minus_imports():
     balances = [row["balance"] for row in partners]
     assert balances == sorted(balances, reverse=True)
     assert partners[0]["balance"] == partners[0]["exports"] - partners[0]["imports"]
+    assert body["limit"] == 50
+    assert body["total"] >= len(partners)
+    page = client.get(
+        "/api/balance",
+        params={"reporter": 842, "period": "prior_year", "limit": 5, "offset": 0},
+    ).json()
+    assert len(page["partners"]) == 5
+    assert page["total"] == body["total"]
     missing = client.get("/api/balance", params={"reporter": 842, "period": "prior_month"})
     assert missing.status_code == 200
     missing_body = missing.json()
@@ -199,6 +207,8 @@ def test_products_index_reports_preview_hs_limits():
     body = response.json()
     assert body["source"] == "UN Comtrade"
     assert body["products"]
+    assert body["limit"] == 50
+    assert body["total"] >= len(body["products"])
     assert body["limits"]["preview_cap"] == 500
     assert body["limits"]["stored_hs6_codes"] == 10
     assert body["limits"]["catalog_hs6_codes"] > body["limits"]["stored_hs6_codes"]

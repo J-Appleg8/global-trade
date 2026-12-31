@@ -23,6 +23,8 @@ app.add_middleware(
 PeriodKind = Literal["prior_month", "prior_year"]
 Metric = Literal["export_value", "export_volume", "top_export", "top_import"]
 Flow = Literal["X", "M"]
+DEFAULT_PAGE = 50
+MAX_PAGE = 500
 MONTH_NAMES = [
     "January",
     "February",
@@ -135,36 +137,115 @@ def resolve_period(conn, token: str) -> dict:
     return period_payload(conn, stored, freq, period, alias)
 
 
+def catalog_rows(conn) -> list[dict]:
+    return conn.execute(
+        """
+        SELECT freq, period, label, reporter_count
+        FROM periods
+        ORDER BY freq, period
+        """
+    ).fetchall()
+
+
+def stored_reporter_counts(conn) -> dict[tuple[str, str], int]:
+    rows = conn.execute(
+        """
+        SELECT freq, period, COUNT(DISTINCT reporter_code) AS n
+        FROM trade_obs
+        WHERE partner_code = 0 AND cmd_code = 'TOTAL'
+        GROUP BY freq, period
+        """
+    ).fetchall()
+    return {(row["freq"], row["period"]): row["n"] for row in rows}
+
+
+def latest_from_catalog(rows: list[dict], freq: str) -> dict | None:
+    matching = [row for row in rows if row["freq"] == freq]
+    if not matching:
+        return None
+    return max(matching, key=lambda row: row["period"])
+
+
 def timeline_stops(conn) -> list[dict]:
-    stored_rows = conn.execute("SELECT freq, period FROM periods").fetchall()
-    obs_rows = conn.execute("SELECT DISTINCT freq, period FROM trade_obs").fetchall()
-    known = {(row["freq"], row["period"]) for row in stored_rows + obs_rows}
-    years = [int(period[:4]) for _, period in known]
+    stored_rows = catalog_rows(conn)
+    counts = stored_reporter_counts(conn)
+    years = [int(row["period"][:4]) for row in stored_rows]
     if not years:
         return []
+    latest_month = latest_from_catalog(stored_rows, "M")
+    latest_year = latest_from_catalog(stored_rows, "A")
+    catalog = {(row["freq"], row["period"]): row for row in stored_rows}
     start_year = min(years) - 1
     end_year = max(years) + 1
     stops = []
     for year in range(start_year, end_year + 1):
         for month in range(1, 13):
-            period = f"{year}{month:02d}"
-            stops.append(period_stop(conn, "M", period))
-        stops.append(period_stop(conn, "A", str(year)))
+            stops.append(
+                period_stop_from_maps(
+                    "M",
+                    f"{year}{month:02d}",
+                    catalog,
+                    counts,
+                    latest_month,
+                    latest_year,
+                )
+            )
+        stops.append(
+            period_stop_from_maps(
+                "A",
+                str(year),
+                catalog,
+                counts,
+                latest_month,
+                latest_year,
+            )
+        )
     return stops
 
 
-def period_stop(conn, freq: str, period: str) -> dict:
-    spec = resolve_period(conn, f"{freq}:{period}")
+def period_stop_from_maps(
+    freq: str,
+    period: str,
+    catalog: dict[tuple[str, str], dict],
+    counts: dict[tuple[str, str], int],
+    latest_month: dict | None,
+    latest_year: dict | None,
+) -> dict:
+    stored = catalog.get((freq, period))
+    reporter_count = counts.get((freq, period), 0)
+    alias = None
+    if freq == "M" and latest_month and latest_month["period"] == period:
+        alias = "prior_month"
+    if freq == "A" and latest_year and latest_year["period"] == period:
+        alias = "prior_year"
     return {
-        "id": spec["id"],
-        "kind": spec["kind"],
-        "freq": spec["freq"],
-        "period": spec["period"],
-        "label": spec["label"],
+        "id": f"{freq}:{period}",
+        "kind": alias,
+        "freq": freq,
+        "period": period,
+        "label": stored["label"] if stored else period_label(freq, period),
         "grain": "year" if freq == "A" else "month",
-        "available": spec["available"],
-        "reporter_count": spec["reporter_count"] if spec["available"] else 0,
+        "available": reporter_count > 0,
+        "reporter_count": reporter_count,
     }
+
+
+def page_args(limit: int, offset: int) -> tuple[int, int]:
+    if limit < 1 or limit > MAX_PAGE:
+        raise HTTPException(status_code=400, detail="limit must be between 1 and 500")
+    if offset < 0:
+        raise HTTPException(status_code=400, detail="offset must be 0 or greater")
+    return limit, offset
+
+
+def page_rows(rows: list, limit: int, offset: int) -> tuple[list, int]:
+    return rows[offset : offset + limit], len(rows)
+
+
+def json_number(value):
+    if value is None:
+        return None
+    return float(value)
 
 
 def country_lookup(conn) -> dict[int, dict]:
@@ -187,8 +268,8 @@ def hs_row(conn, cmd_code: str) -> dict | None:
 
 
 def observation_count(conn) -> int:
-    row = conn.execute("SELECT COUNT(*) AS n FROM trade_obs").fetchone()
-    return row["n"] if row else 0
+    row = conn.execute("SELECT COALESCE(SUM(row_count), 0) AS n FROM slice_index").fetchone()
+    return int(row["n"]) if row else 0
 
 
 def flow_totals(conn, freq: str, period: str, reporter: int) -> dict:
@@ -204,9 +285,9 @@ def flow_totals(conn, freq: str, period: str, reporter: int) -> dict:
     totals = {"imports": None, "exports": None}
     for row in rows:
         if row["flow_code"] == "X":
-            totals["exports"] = row["primary_value"]
+            totals["exports"] = json_number(row["primary_value"])
         elif row["flow_code"] == "M":
-            totals["imports"] = row["primary_value"]
+            totals["imports"] = json_number(row["primary_value"])
     return totals
 
 
@@ -221,7 +302,7 @@ def named_partners(countries: dict[int, dict], rows: list[dict]) -> list[dict]:
                 "code": row["partner_code"],
                 "iso3": country["iso3"],
                 "name": country["name"],
-                "value": row["primary_value"],
+                "value": json_number(row["primary_value"]),
             }
         )
     partners.sort(key=lambda item: item["value"] or 0, reverse=True)
@@ -231,12 +312,13 @@ def named_partners(countries: dict[int, dict], rows: list[dict]) -> list[dict]:
 def top_products(conn, hs_names: dict[str, str], freq: str, period: str, reporter: int, flow: str) -> list[dict]:
     rows = conn.execute(
         """
-        SELECT cmd_code, primary_value
-        FROM trade_obs
-        WHERE freq = %s AND period = %s AND reporter_code = %s
-          AND partner_code = 0 AND flow_code = %s
-          AND cmd_code <> 'TOTAL' AND char_length(cmd_code) = 2
-        ORDER BY primary_value DESC NULLS LAST
+        SELECT t.cmd_code, t.primary_value
+        FROM trade_obs t
+        JOIN hs_codes h ON h.code = t.cmd_code
+        WHERE t.freq = %s AND t.period = %s AND t.reporter_code = %s
+          AND t.partner_code = 0 AND t.flow_code = %s
+          AND t.cmd_code <> 'TOTAL' AND h.aggr_level = 2
+        ORDER BY t.primary_value DESC NULLS LAST
         LIMIT 10
         """,
         (freq, period, reporter, flow),
@@ -245,7 +327,7 @@ def top_products(conn, hs_names: dict[str, str], freq: str, period: str, reporte
         {
             "code": row["cmd_code"],
             "name": hs_names.get(row["cmd_code"], row["cmd_code"]),
-            "value": row["primary_value"],
+            "value": json_number(row["primary_value"]),
         }
         for row in rows
     ]
@@ -263,34 +345,35 @@ def stored_partners(conn, freq: str, period: str, reporter: int, flow: str, cmd_
     ).fetchall()
 
 
-def partner_slice_row(conn, freq: str, period: str, reporter: int, flow: str) -> dict | None:
-    return conn.execute(
-        """
-        SELECT row_count, truncated FROM slice_index
-        WHERE freq = %s AND period = %s AND slice_key = %s
-        """,
-        (freq, period, f"partners_{reporter}_{flow}"),
-    ).fetchone()
-
-
-def partner_flow_present(conn, freq: str, period: str, reporter: int, flow: str) -> bool:
-    row = conn.execute(
-        """
-        SELECT 1 FROM trade_obs
-        WHERE freq = %s AND period = %s AND reporter_code = %s
-          AND flow_code = %s AND cmd_code = 'TOTAL' AND partner_code <> 0
-        LIMIT 1
-        """,
-        (freq, period, reporter, flow),
-    ).fetchone()
-    return row is not None
-
-
 def partner_slice_status(conn, freq: str, period: str, reporter: int) -> dict:
-    export_present = partner_flow_present(conn, freq, period, reporter, "X")
-    import_present = partner_flow_present(conn, freq, period, reporter, "M")
-    export_slice = partner_slice_row(conn, freq, period, reporter, "X")
-    import_slice = partner_slice_row(conn, freq, period, reporter, "M")
+    present = {
+        row["flow_code"]
+        for row in conn.execute(
+            """
+            SELECT DISTINCT flow_code
+            FROM trade_obs
+            WHERE freq = %s AND period = %s AND reporter_code = %s
+              AND cmd_code = 'TOTAL' AND partner_code <> 0
+            """,
+            (freq, period, reporter),
+        ).fetchall()
+    }
+    slices = {
+        row["slice_key"]: row
+        for row in conn.execute(
+            """
+            SELECT slice_key, row_count, truncated
+            FROM slice_index
+            WHERE freq = %s AND period = %s
+              AND slice_key IN (%s, %s)
+            """,
+            (freq, period, f"partners_{reporter}_X", f"partners_{reporter}_M"),
+        ).fetchall()
+    }
+    export_present = "X" in present
+    import_present = "M" in present
+    export_slice = slices.get(f"partners_{reporter}_X")
+    import_slice = slices.get(f"partners_{reporter}_M")
     missing_flows = []
     if not export_present:
         missing_flows.append("export")
@@ -342,8 +425,8 @@ def partner_balance_rows(conn, countries: dict[int, dict], freq: str, period: st
         country = named_country(countries, row["partner_code"])
         if not country:
             continue
-        exports = row["exports"] or 0
-        imports = row["imports"] or 0
+        exports = json_number(row["exports"] or 0)
+        imports = json_number(row["imports"] or 0)
         partners.append(
             {
                 "code": row["partner_code"],
@@ -377,7 +460,7 @@ def top_partner_rows(conn, countries: dict[int, dict], freq: str, period: str) -
         partner = named_country(countries, row["partner_code"])
         if not reporter or not partner:
             continue
-        total_trade = row["total_trade"] or 0
+        total_trade = json_number(row["total_trade"] or 0)
         current = best.get(row["reporter_code"])
         if current is None or total_trade > current["total_trade"]:
             best[row["reporter_code"]] = {
@@ -387,8 +470,8 @@ def top_partner_rows(conn, countries: dict[int, dict], freq: str, period: str) -
                 "partner_code": row["partner_code"],
                 "partner_iso3": partner["iso3"],
                 "partner_name": partner["name"],
-                "exports": row["exports"] or 0,
-                "imports": row["imports"] or 0,
+                "exports": json_number(row["exports"] or 0),
+                "imports": json_number(row["imports"] or 0),
                 "total_trade": total_trade,
             }
     ranked = list(best.values())
@@ -425,7 +508,15 @@ def country_yoy(conn, reporter: int) -> dict:
     }
 
 
-def product_yoy(conn, countries: dict[int, dict], cmd_code: str, flow: str) -> dict:
+def product_yoy(
+    conn,
+    countries: dict[int, dict],
+    cmd_code: str,
+    flow: str,
+    limit: int = DEFAULT_PAGE,
+    offset: int = 0,
+) -> dict:
+    limit, offset = page_args(limit, offset)
     month_row = latest_period(conn, "M")
     year_row = latest_period(conn, "A")
     if not month_row or not year_row:
@@ -434,6 +525,9 @@ def product_yoy(conn, countries: dict[int, dict], cmd_code: str, flow: str) -> d
             "prior_month": None,
             "prior_year": None,
             "reporters": [],
+            "total": 0,
+            "limit": limit,
+            "offset": offset,
             "note": "Year-over-year comparison needs this product in both the prior month and the prior year.",
         }
     month = period_payload(conn, month_row, month_row["freq"], month_row["period"], "prior_month")
@@ -468,16 +562,20 @@ def product_yoy(conn, countries: dict[int, dict], cmd_code: str, flow: str) -> d
                 "code": row["reporter_code"],
                 "iso3": country["iso3"],
                 "name": country["name"],
-                "prior_month": row["month_value"],
-                "prior_year": row["year_value"],
+                "prior_month": json_number(row["month_value"]),
+                "prior_year": json_number(row["year_value"]),
             }
         )
     available = bool(reporters)
+    page, total = page_rows(reporters, limit, offset)
     return {
         "available": available,
         "prior_month": month,
         "prior_year": year,
-        "reporters": reporters,
+        "reporters": page,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
         "note": (
             "Both stored periods have this product for the listed reporters. A month and a year are different lengths, so this is a stored-period comparison, not a like-for-like annual rate."
             if available
@@ -503,7 +601,7 @@ def meta():
                 aliases[kind] = period_payload(
                     conn, latest, latest["freq"], latest["period"], kind
                 )
-        totals = conn.execute("SELECT COUNT(*) AS n FROM trade_obs").fetchone()
+        totals = {"n": observation_count(conn)}
         truncated = conn.execute(
             "SELECT COUNT(*) AS n FROM slice_index WHERE truncated"
         ).fetchone()
@@ -551,14 +649,22 @@ def coverage_limits(conn) -> dict:
         "SELECT COUNT(*) AS n FROM hs_codes WHERE aggr_level = 6"
     ).fetchone()["n"]
     stored_hs6 = conn.execute(
-        "SELECT COUNT(DISTINCT cmd_code) AS n FROM trade_obs WHERE char_length(cmd_code) = 6"
+        """
+        SELECT COUNT(DISTINCT t.cmd_code) AS n
+        FROM trade_obs t
+        JOIN hs_codes h ON h.code = t.cmd_code
+        WHERE h.aggr_level = 6
+        """
     ).fetchone()["n"]
     stored_chapters = conn.execute(
-        "SELECT COUNT(DISTINCT cmd_code) AS n FROM trade_obs WHERE char_length(cmd_code) = 2"
+        """
+        SELECT COUNT(DISTINCT t.cmd_code) AS n
+        FROM trade_obs t
+        JOIN hs_codes h ON h.code = t.cmd_code
+        WHERE h.aggr_level = 2
+        """
     ).fetchone()["n"]
-    stored_periods = conn.execute(
-        "SELECT COUNT(*) AS n FROM (SELECT DISTINCT freq, period FROM trade_obs) s"
-    ).fetchone()["n"]
+    stored_periods = conn.execute("SELECT COUNT(*) AS n FROM periods").fetchone()["n"]
     return {
         "preview_cap": 500,
         "observation_count": observation_count(conn),
@@ -593,9 +699,9 @@ def build_map_payload(conn, spec: dict, metric: str) -> dict:
     for row in totals:
         item = by_reporter.setdefault(row["reporter_code"], {"exports": None, "imports": None})
         if row["flow_code"] == "X":
-            item["exports"] = row["primary_value"]
+            item["exports"] = json_number(row["primary_value"])
         elif row["flow_code"] == "M":
-            item["imports"] = row["primary_value"]
+            item["imports"] = json_number(row["primary_value"])
 
     metric_values: dict[int, dict] = {}
     if metric == "export_value":
@@ -619,8 +725,8 @@ def build_map_payload(conn, spec: dict, metric: str) -> dict:
         ).fetchall()
         for row in rows:
             metric_values[row["reporter_code"]] = {
-                "value": row["net_wgt"],
-                "display": row["net_wgt"],
+                "value": json_number(row["net_wgt"]),
+                "display": json_number(row["net_wgt"]),
                 "product_code": None,
                 "product_name": None,
             }
@@ -628,19 +734,20 @@ def build_map_payload(conn, spec: dict, metric: str) -> dict:
         flow = "X" if metric == "top_export" else "M"
         rows = conn.execute(
             """
-            SELECT DISTINCT ON (reporter_code)
-              reporter_code, cmd_code, primary_value
-            FROM trade_obs
-            WHERE freq = %s AND period = %s AND partner_code = 0
-              AND flow_code = %s AND cmd_code <> 'TOTAL'
-              AND char_length(cmd_code) = 2
-            ORDER BY reporter_code, primary_value DESC NULLS LAST
+            SELECT DISTINCT ON (t.reporter_code)
+              t.reporter_code, t.cmd_code, t.primary_value
+            FROM trade_obs t
+            JOIN hs_codes h ON h.code = t.cmd_code
+            WHERE t.freq = %s AND t.period = %s AND t.partner_code = 0
+              AND t.flow_code = %s AND t.cmd_code <> 'TOTAL'
+              AND h.aggr_level = 2
+            ORDER BY t.reporter_code, t.primary_value DESC NULLS LAST
             """,
             (freq, per, flow),
         ).fetchall()
         for row in rows:
             metric_values[row["reporter_code"]] = {
-                "value": row["primary_value"],
+                "value": json_number(row["primary_value"]),
                 "display": row["cmd_code"],
                 "product_code": row["cmd_code"],
                 "product_name": hs_names.get(row["cmd_code"], row["cmd_code"]),
@@ -702,7 +809,7 @@ def product_breakdown(conn, cmd_code: str, spec: dict, flow: str) -> list[dict]:
         {
             "code": row["cmd_code"],
             "name": hs_names.get(row["cmd_code"], row["cmd_code"]),
-            "value": row["primary_value"],
+            "value": json_number(row["primary_value"]),
             "reporter_count": row["reporter_count"],
         }
         for row in rows
@@ -720,7 +827,11 @@ def world_map(
 
 
 @app.get("/api/products")
-def products_index():
+def products_index(
+    limit: int = Query(DEFAULT_PAGE),
+    offset: int = Query(0),
+):
+    limit, offset = page_args(limit, offset)
     with get_conn() as conn:
         rows = conn.execute(
             """
@@ -735,10 +846,14 @@ def products_index():
             ORDER BY t.cmd_code
             """
         ).fetchall()
+        page, total = page_rows(rows, limit, offset)
         limits = coverage_limits(conn)
     return {
         "source": "UN Comtrade",
-        "products": rows,
+        "products": page,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
         "limits": limits,
     }
 
@@ -748,6 +863,8 @@ def products_breakdown(
     cmd_code: str,
     period: str = Query("prior_year"),
     flow: Flow = Query("X"),
+    limit: int = Query(DEFAULT_PAGE),
+    offset: int = Query(0),
 ):
     with get_conn() as conn:
         stored = conn.execute(
@@ -759,6 +876,7 @@ def products_breakdown(
         spec = resolve_period(conn, period)
         product = hs_row(conn, cmd_code)
         children = product_breakdown(conn, cmd_code, spec, flow)
+        page, total = page_rows(children, *page_args(limit, offset))
         limits = coverage_limits(conn)
     return {
         "source": "UN Comtrade",
@@ -769,8 +887,10 @@ def products_breakdown(
             "name": product["name"] if product else cmd_code,
             "aggr_level": product["aggr_level"] if product else None,
         },
-        "children": children,
-        "child_count": len(children),
+        "children": page,
+        "child_count": total,
+        "limit": limit,
+        "offset": offset,
         "limits": limits,
     }
 
@@ -780,11 +900,18 @@ def products_detail(
     cmd_code: str,
     period: str = Query("prior_year"),
     flow: Flow = Query("X"),
+    limit: int = Query(DEFAULT_PAGE),
+    offset: int = Query(0),
 ):
-    detail = product_detail(cmd_code, period, flow)
+    detail = product_detail(cmd_code, period, flow, limit, offset)
     with get_conn() as conn:
         spec = resolve_period(conn, period)
-        detail["breakdown"] = product_breakdown(conn, cmd_code, spec, flow)
+        children = product_breakdown(conn, cmd_code, spec, flow)
+        page, total = page_rows(children, *page_args(limit, offset))
+        detail["breakdown"] = page
+        detail["breakdown_total"] = total
+        detail["limit"] = limit
+        detail["offset"] = offset
         detail["limits"] = coverage_limits(conn)
         detail["trend"] = product_trend_payload(conn, cmd_code, flow)
     return detail
@@ -817,16 +944,33 @@ def trends_country(code: int):
         country = countries.get(code)
         if not country or country["is_group"]:
             raise HTTPException(status_code=404, detail="Unknown country")
+        totals_by_period: dict[tuple[str, str], dict] = {}
+        for row in conn.execute(
+            """
+            SELECT freq, period, flow_code, primary_value
+            FROM trade_obs
+            WHERE reporter_code = %s AND partner_code = 0 AND cmd_code = 'TOTAL'
+            """,
+            (code,),
+        ).fetchall():
+            item = totals_by_period.setdefault(
+                (row["freq"], row["period"]), {"imports": None, "exports": None}
+            )
+            if row["flow_code"] == "X":
+                item["exports"] = json_number(row["primary_value"])
+            elif row["flow_code"] == "M":
+                item["imports"] = json_number(row["primary_value"])
         points = []
         for stop in timeline_stops(conn):
-            spec = resolve_period(conn, stop["id"])
-            totals = flow_totals(conn, spec["freq"], spec["period"], code)
+            totals = totals_by_period.get(
+                (stop["freq"], stop["period"]), {"imports": None, "exports": None}
+            )
             points.append(
                 {
-                    "id": spec["id"],
-                    "label": spec["label"],
+                    "id": stop["id"],
+                    "label": stop["label"],
                     "grain": stop["grain"],
-                    "available": spec["available"],
+                    "available": stop["available"],
                     "missing": totals["imports"] is None and totals["exports"] is None,
                     "imports": totals["imports"],
                     "exports": totals["exports"],
@@ -842,27 +986,32 @@ def trends_country(code: int):
 
 
 def product_trend_payload(conn, cmd_code: str, flow: str) -> dict:
+    stored = {
+        (row["freq"], row["period"]): row
+        for row in conn.execute(
+            """
+            SELECT freq, period,
+                   COUNT(*) AS reporter_count,
+                   SUM(primary_value) AS primary_value
+            FROM trade_obs
+            WHERE partner_code = 0 AND flow_code = %s AND cmd_code = %s
+            GROUP BY freq, period
+            """,
+            (flow, cmd_code),
+        ).fetchall()
+    }
     points = []
     for stop in timeline_stops(conn):
-        spec = resolve_period(conn, stop["id"])
-        row = conn.execute(
-            """
-            SELECT COUNT(*) AS reporter_count, SUM(primary_value) AS primary_value
-            FROM trade_obs
-            WHERE freq = %s AND period = %s AND partner_code = 0
-              AND flow_code = %s AND cmd_code = %s
-            """,
-            (spec["freq"], spec["period"], flow, cmd_code),
-        ).fetchone()
+        row = stored.get((stop["freq"], stop["period"]))
         reporter_count = row["reporter_count"] if row else 0
         points.append(
             {
-                "id": spec["id"],
-                "label": spec["label"],
+                "id": stop["id"],
+                "label": stop["label"],
                 "grain": stop["grain"],
-                "available": spec["available"] and reporter_count > 0,
+                "available": stop["available"] and reporter_count > 0,
                 "reporter_count": reporter_count,
-                "value": row["primary_value"] if row else None,
+                "value": json_number(row["primary_value"]) if row else None,
             }
         )
     return {"flow": flow, "points": points}
@@ -915,7 +1064,11 @@ def collapse_by_iso3(features: list[dict]) -> list[dict]:
 
 
 @app.get("/api/catalog")
-def catalog():
+def catalog(
+    limit: int = Query(MAX_PAGE),
+    offset: int = Query(0),
+):
+    limit, offset = page_args(limit, offset)
     with get_conn() as conn:
         countries = conn.execute(
             """
@@ -936,12 +1089,18 @@ def catalog():
             ORDER BY t.cmd_code
             """
         ).fetchall()
+        country_page, country_total = page_rows(countries, limit, offset)
+        product_page, product_total = page_rows(products, limit, offset)
         count = observation_count(conn)
     return {
         "source": "UN Comtrade",
         "observation_count": count,
-        "countries": countries,
-        "products": products,
+        "countries": country_page,
+        "products": product_page,
+        "country_total": country_total,
+        "product_total": product_total,
+        "limit": limit,
+        "offset": offset,
     }
 
 
@@ -959,11 +1118,11 @@ def country_detail(code: int, period: str = Query("prior_year")):
         export_partners = named_partners(
             countries,
             stored_partners(conn, spec["freq"], spec["period"], code, "X", "TOTAL"),
-        )
+        )[:10]
         import_partners = named_partners(
             countries,
             stored_partners(conn, spec["freq"], spec["period"], code, "M", "TOTAL"),
-        )
+        )[:10]
         payload = {
             "source": "UN Comtrade",
             "observation_count": observation_count(conn),
@@ -977,8 +1136,8 @@ def country_detail(code: int, period: str = Query("prior_year")):
             "imports": totals["imports"],
             "exports": totals["exports"],
             "partners_available": bool(export_partners or import_partners),
-            "top_export_partners": export_partners[:10],
-            "top_import_partners": import_partners[:10],
+            "top_export_partners": export_partners,
+            "top_import_partners": import_partners,
             "top_export_products": top_products(
                 conn, hs_names, spec["freq"], spec["period"], code, "X"
             ),
@@ -1000,6 +1159,8 @@ def product_detail(
     cmd_code: str,
     period: str = Query("prior_year"),
     flow: Flow = Query("X"),
+    limit: int = Query(DEFAULT_PAGE),
+    offset: int = Query(0),
 ):
     with get_conn() as conn:
         spec = resolve_period(conn, period)
@@ -1022,6 +1183,7 @@ def product_detail(
             WHERE freq = %s AND period = %s AND partner_code = 0
               AND flow_code = %s AND cmd_code = %s
             ORDER BY primary_value DESC NULLS LAST
+            LIMIT 15
             """,
             (spec["freq"], spec["period"], flow, cmd_code),
         ).fetchall()
@@ -1035,7 +1197,7 @@ def product_detail(
                     "code": row["reporter_code"],
                     "iso3": country["iso3"],
                     "name": country["name"],
-                    "value": row["primary_value"],
+                    "value": json_number(row["primary_value"]),
                 }
             )
         partner_rows = conn.execute(
@@ -1060,10 +1222,10 @@ def product_detail(
                 "aggr_level": product["aggr_level"] if product else None,
             },
             "missing": not reporters,
-            "top_reporters": reporters[:15],
+            "top_reporters": reporters,
             "partners_available": bool(partners),
             "top_partners": partners[:15],
-            "yoy": product_yoy(conn, countries, cmd_code, flow),
+            "yoy": product_yoy(conn, countries, cmd_code, flow, limit, offset),
             "notes": [
                 "Figures come from stored UN Comtrade preview rows only.",
                 "HS6 rows exist only for the stored export-volume basket.",
@@ -1078,7 +1240,10 @@ def bilateral(
     reporter: int,
     period: str = Query("prior_year"),
     flow: Flow = Query("X"),
+    limit: int = Query(MAX_PAGE),
+    offset: int = Query(0),
 ):
+    limit, offset = page_args(limit, offset)
     with get_conn() as conn:
         spec = resolve_period(conn, period)
         countries = country_lookup(conn)
@@ -1086,6 +1251,7 @@ def bilateral(
             raise HTTPException(status_code=404, detail="Unknown reporter")
         rows = stored_partners(conn, spec["freq"], spec["period"], reporter, flow, "TOTAL")
         partners = named_partners(countries, rows)
+        page, total = page_rows(partners, limit, offset)
         slice_row = conn.execute(
             """
             SELECT row_count, truncated FROM slice_index
@@ -1103,12 +1269,21 @@ def bilateral(
         },
         "flow": flow,
         "truncated": bool(slice_row and slice_row["truncated"]),
-        "partners": partners,
+        "partners": page,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
     }
 
 
 @app.get("/api/balance")
-def partner_balance(reporter: int, period: str = Query("prior_year")):
+def partner_balance(
+    reporter: int,
+    period: str = Query("prior_year"),
+    limit: int = Query(DEFAULT_PAGE),
+    offset: int = Query(0),
+):
+    limit, offset = page_args(limit, offset)
     with get_conn() as conn:
         spec = resolve_period(conn, period)
         countries = country_lookup(conn)
@@ -1121,6 +1296,7 @@ def partner_balance(reporter: int, period: str = Query("prior_year")):
             if status["available"]
             else []
         )
+        page, total = page_rows(partners, limit, offset)
     return {
         "source": "UN Comtrade",
         "period": spec,
@@ -1132,7 +1308,10 @@ def partner_balance(reporter: int, period: str = Query("prior_year")):
         "available": status["available"],
         "truncated": status["truncated"],
         "message": status["message"],
-        "partners": partners,
+        "partners": page,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
         "notes": [
             "Balance is stored TOTAL exports minus stored TOTAL imports for each partner.",
             "The ranking uses partner rows already in Postgres. It does not call Comtrade.",
@@ -1141,12 +1320,18 @@ def partner_balance(reporter: int, period: str = Query("prior_year")):
 
 
 @app.get("/api/top-partners")
-def top_partners(period: str = Query("prior_year")):
+def top_partners(
+    period: str = Query("prior_year"),
+    limit: int = Query(DEFAULT_PAGE),
+    offset: int = Query(0),
+):
+    limit, offset = page_args(limit, offset)
     with get_conn() as conn:
         spec = resolve_period(conn, period)
         countries = country_lookup(conn)
         reporters = top_partner_rows(conn, countries, spec["freq"], spec["period"])
         available = bool(reporters)
+        page, total = page_rows(reporters, limit, offset)
     return {
         "source": "UN Comtrade",
         "period": spec,
@@ -1154,7 +1339,10 @@ def top_partners(period: str = Query("prior_year")):
         "message": None
         if available
         else "No stored partner slices for this period.",
-        "reporters": reporters,
+        "reporters": page,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
         "notes": [
             "Each reporter is listed only when partner rows are stored for that period.",
             "The top partner is the country with the largest stored TOTAL exports plus imports.",

@@ -68,6 +68,12 @@ export type MetaPayload = {
   notes: string[];
 };
 
+export type PageInfo = {
+  total: number;
+  limit: number;
+  offset: number;
+};
+
 export type BilateralPayload = {
   source: string;
   period: PeriodInfo;
@@ -75,6 +81,9 @@ export type BilateralPayload = {
   flow: Flow;
   truncated: boolean;
   partners: { code: number; iso3: string | null; name: string; value: number | null }[];
+  total?: number;
+  limit?: number;
+  offset?: number;
 };
 
 export type BalancePartner = {
@@ -94,6 +103,9 @@ export type BalancePayload = {
   truncated: boolean;
   message: string | null;
   partners: BalancePartner[];
+  total: number;
+  limit: number;
+  offset: number;
   notes: string[];
 };
 
@@ -115,6 +127,9 @@ export type TopPartnersPayload = {
   available: boolean;
   message: string | null;
   reporters: TopPartnerRow[];
+  total: number;
+  limit: number;
+  offset: number;
   notes: string[];
 };
 
@@ -130,6 +145,10 @@ export type CatalogPayload = {
   observation_count: number;
   countries: { code: number; iso3: string | null; name: string }[];
   products: { code: string; name: string; aggr_level: number }[];
+  country_total?: number;
+  product_total?: number;
+  limit?: number;
+  offset?: number;
 };
 
 export type CountryDetailPayload = {
@@ -205,6 +224,9 @@ export type ProductDetailPayload = {
       prior_month: number | null;
       prior_year: number | null;
     }[];
+    total?: number;
+    limit?: number;
+    offset?: number;
     note: string;
   };
   notes: string[];
@@ -216,6 +238,9 @@ export type ProductDetailPayload = {
 export type ProductsIndexPayload = {
   source: string;
   products: { code: string; name: string; aggr_level: number; row_count: number }[];
+  total?: number;
+  limit?: number;
+  offset?: number;
   limits: CoverageLimits;
 };
 
@@ -260,25 +285,34 @@ export function fetchBilateral(reporter: number, period: PeriodKind, flow: Flow)
     reporter: String(reporter),
     period,
     flow,
+    limit: "500",
+    offset: "0",
   });
   return readJson<BilateralPayload>(`/api/bilateral?${params}`);
 }
 
-export function fetchBalance(reporter: number, period: PeriodKind) {
+export function fetchBalance(reporter: number, period: PeriodKind, limit = 50, offset = 0) {
   const params = new URLSearchParams({
     reporter: String(reporter),
     period,
+    limit: String(limit),
+    offset: String(offset),
   });
   return readJson<BalancePayload>(`/api/balance?${params}`);
 }
 
-export function fetchTopPartners(period: PeriodKind) {
-  const params = new URLSearchParams({ period });
+export function fetchTopPartners(period: PeriodKind, limit = 50, offset = 0) {
+  const params = new URLSearchParams({
+    period,
+    limit: String(limit),
+    offset: String(offset),
+  });
   return readJson<TopPartnersPayload>(`/api/top-partners?${params}`);
 }
 
 export function fetchCatalog() {
-  return readJson<CatalogPayload>("/api/catalog");
+  const params = new URLSearchParams({ limit: "500", offset: "0" });
+  return readJson<CatalogPayload>(`/api/catalog?${params}`);
 }
 
 export function fetchCountry(code: number, period: PeriodKind) {
@@ -286,13 +320,28 @@ export function fetchCountry(code: number, period: PeriodKind) {
   return readJson<CountryDetailPayload>(`/api/country/${code}?${params}`);
 }
 
-export function fetchProduct(cmd: string, period: PeriodKind, flow: Flow) {
-  const params = new URLSearchParams({ period, flow });
+export function fetchProduct(
+  cmd: string,
+  period: PeriodKind,
+  flow: Flow,
+  limit = 50,
+  offset = 0,
+) {
+  const params = new URLSearchParams({
+    period,
+    flow,
+    limit: String(limit),
+    offset: String(offset),
+  });
   return readJson<ProductDetailPayload>(`/api/products/${encodeURIComponent(cmd)}?${params}`);
 }
 
-export function fetchProducts() {
-  return readJson<ProductsIndexPayload>("/api/products");
+export function fetchProducts(limit = 500, offset = 0) {
+  const params = new URLSearchParams({
+    limit: String(limit),
+    offset: String(offset),
+  });
+  return readJson<ProductsIndexPayload>(`/api/products?${params}`);
 }
 
 export function fetchTrendMap(metric: Metric) {

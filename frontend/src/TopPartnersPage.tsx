@@ -8,6 +8,7 @@ import {
   type TopPartnersPayload,
 } from "./api";
 import { navigate, queryParam } from "./nav";
+import Pager from "./Pager";
 import TimeScrubber from "./TimeScrubber";
 
 function periodFromQuery(): PeriodKind {
@@ -18,6 +19,7 @@ export default function TopPartnersPage() {
   const [period, setPeriod] = useState<PeriodKind>(periodFromQuery);
   const [data, setData] = useState<TopPartnersPayload | null>(null);
   const [stops, setStops] = useState<TimelineStop[]>([]);
+  const [offset, setOffset] = useState(0);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -27,16 +29,17 @@ export default function TopPartnersPage() {
   }, []);
 
   useEffect(() => {
-    fetchTopPartners(period)
+    fetchTopPartners(period, 50, offset)
       .then((payload) => {
         setData(payload);
         setError(null);
       })
       .catch((err: Error) => setError(err.message));
-  }, [period]);
+  }, [period, offset]);
 
   function changePeriod(next: PeriodKind) {
     setPeriod(next);
+    setOffset(0);
     navigate(`/top-partners?period=${next}`);
   }
 
@@ -131,6 +134,12 @@ export default function TopPartnersPage() {
                   ))}
                 </tbody>
               </table>
+              <Pager
+                total={data.total}
+                limit={data.limit}
+                offset={data.offset}
+                onChange={setOffset}
+              />
             </section>
           )}
 

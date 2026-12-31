@@ -157,6 +157,7 @@ def test_full_page_splits_by_reporter(monkeypatch):
         ).fetchone()
         conn.execute("DELETE FROM trade_obs WHERE period = '2099'")
         conn.execute("DELETE FROM slice_index WHERE slice_key = 'test_page_split'")
+        conn.execute("DELETE FROM periods WHERE freq = 'A' AND period = '2099'")
         drop_countries(conn, added)
     assert calls == [None, 11, 12]
     assert stored == 2
@@ -197,6 +198,7 @@ def test_keyed_slice_over_500_is_not_truncated(monkeypatch):
         ).fetchone()
         conn.execute("DELETE FROM trade_obs WHERE period = '2098'")
         conn.execute("DELETE FROM slice_index WHERE slice_key = 'test_not_truncated'")
+        conn.execute("DELETE FROM periods WHERE freq = 'A' AND period = '2098'")
         drop_countries(conn, added)
     assert status["row_count"] == 600
     assert status["truncated"] is False
