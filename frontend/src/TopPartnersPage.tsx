@@ -8,6 +8,7 @@ import {
   type TopPartnersPayload,
 } from "./api";
 import { navigate, queryParam } from "./nav";
+import PageFrame from "./PageFrame";
 import Pager from "./Pager";
 import TimeScrubber from "./TimeScrubber";
 
@@ -29,12 +30,17 @@ export default function TopPartnersPage() {
   }, []);
 
   useEffect(() => {
+    setData(null);
+    setError(null);
     fetchTopPartners(period, 50, offset)
       .then((payload) => {
         setData(payload);
         setError(null);
       })
-      .catch((err: Error) => setError(err.message));
+      .catch((err: Error) => {
+        setData(null);
+        setError(err.message);
+      });
   }, [period, offset]);
 
   function changePeriod(next: PeriodKind) {
@@ -44,7 +50,10 @@ export default function TopPartnersPage() {
   }
 
   return (
-    <div className="detail-page">
+    <PageFrame
+      title="Top partners"
+      controls={
+        <>
       <div className="detail-toolbar">
         <div className="toggle" role="group" aria-label="Period">
           <button
@@ -77,15 +86,18 @@ export default function TopPartnersPage() {
           Deficit or surplus by partner
         </button>
       </div>
+        </>
+      }
+    >
 
       {error ? <p className="error">{error}</p> : null}
-      {!data ? (
+      {!data && !error ? (
         <p>Loading stored partner rows…</p>
-      ) : (
+      ) : null}
+      {data ? (
         <>
           <header className="detail-header">
             <h1>Top trading partner</h1>
-            <p className="source">Source: UN Comtrade</p>
             <p>{data.period.label}</p>
           </header>
 
@@ -149,7 +161,7 @@ export default function TopPartnersPage() {
             ))}
           </ul>
         </>
-      )}
-    </div>
+      ) : null}
+    </PageFrame>
   );
 }

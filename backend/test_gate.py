@@ -40,16 +40,6 @@ def reset_gate():
             """
         )
     yield
-    with get_conn() as conn:
-        conn.execute(
-            """
-            UPDATE comtrade_gate
-            SET last_call_at = NULL,
-                day = (NOW() AT TIME ZONE 'UTC')::date,
-                call_count = 0
-            WHERE id = 1
-            """
-        )
 
 
 def gate_count() -> int:

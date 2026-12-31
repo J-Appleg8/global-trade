@@ -51,7 +51,7 @@ const SELECTED_FILL = "#f5f5f5";
 function sequentialColor(value: number | null, max: number) {
   if (value == null || max <= 0) return EMPTY_FILL;
   const t = Math.max(0, Math.min(1, Math.log1p(value) / Math.log1p(max)));
-  const r = Math.round(56 + t * 199);
+  const r = Math.round(56 + t * 158);
   const g = Math.round(97 + t * 90);
   const b = Math.round(140 - t * 92);
   return `rgb(${r}, ${g}, ${b})`;
@@ -362,7 +362,7 @@ export default function App() {
             <p>No stored preview rows for this period. The map stays empty and does not treat that as an error.</p>
           ) : (
             <p>
-              Reporters with totals: {mapData?.period.reporter_count ?? "…"}. Countries drawn as
+              Reporters with totals: {mapData?.present_count ?? "…"}. Countries drawn as
               missing: {mapData?.missing_count ?? "…"}.
             </p>
           )}
@@ -411,6 +411,39 @@ export default function App() {
             ))}
           </ul>
         </aside>
+        <div className="map-legend">
+          <strong>Legend</strong>
+          {mode === "world" && (metric === "top_export" || metric === "top_import") ? (
+            <ul>
+              {Array.from(chapterColor.entries())
+                .slice(0, 8)
+                .map(([code, color]) => (
+                  <li key={code}>
+                    <span className="legend-swatch" style={{ background: color }} />
+                    HS {code}
+                  </li>
+                ))}
+              <li>
+                <span className="legend-swatch" style={{ background: MISSING_FILL }} />
+                Missing reporter
+              </li>
+            </ul>
+          ) : (
+            <ul>
+              <li>
+                <span
+                  className="legend-swatch"
+                  style={{ background: "linear-gradient(90deg, var(--gold-low), var(--gold-high))" }}
+                />
+                {mode === "bilateral" ? "Lower to higher partner trade" : "Lower to higher value"}
+              </li>
+              <li>
+                <span className="legend-swatch" style={{ background: MISSING_FILL }} />
+                Missing reporter
+              </li>
+            </ul>
+          )}
+        </div>
         {hover ? (
           <div className="hover-card">
             <strong>{hoverCountry?.name || hover.name}</strong>

@@ -10,6 +10,7 @@ import {
   type TimelineStop,
 } from "./api";
 import { navigate, queryParam } from "./nav";
+import PageFrame from "./PageFrame";
 import Pager from "./Pager";
 import TimeScrubber from "./TimeScrubber";
 
@@ -42,12 +43,17 @@ export default function BalancePage() {
   }, []);
 
   useEffect(() => {
+    setData(null);
+    setError(null);
     fetchBalance(reporter, period, 50, offset)
       .then((payload) => {
         setData(payload);
         setError(null);
       })
-      .catch((err: Error) => setError(err.message));
+      .catch((err: Error) => {
+        setData(null);
+        setError(err.message);
+      });
   }, [reporter, period, offset]);
 
   function open(nextReporter: number, nextPeriod: PeriodKind) {
@@ -58,7 +64,10 @@ export default function BalancePage() {
   }
 
   return (
-    <div className="detail-page">
+    <PageFrame
+      title="Balance"
+      controls={
+        <>
       <div className="detail-toolbar">
         <label>
           Reporter
@@ -66,6 +75,9 @@ export default function BalancePage() {
             value={reporter}
             onChange={(event) => open(Number(event.target.value), period)}
           >
+            {(catalog?.countries || []).some((country) => country.code === reporter) ? null : (
+              <option value={reporter}>{reporter}</option>
+            )}
             {(catalog?.countries || []).map((country) => (
               <option key={country.code} value={country.code}>
                 {country.name}
@@ -107,15 +119,18 @@ export default function BalancePage() {
           Top trading partners
         </button>
       </div>
+        </>
+      }
+    >
 
       {error ? <p className="error">{error}</p> : null}
-      {!data ? (
+      {!data && !error ? (
         <p>Loading stored partner rows…</p>
-      ) : (
+      ) : null}
+      {data ? (
         <>
           <header className="detail-header">
             <h1>Deficit or surplus by partner</h1>
-            <p className="source">Source: UN Comtrade</p>
             <p>
               {data.reporter.name} · {data.period.label}
             </p>
@@ -173,7 +188,7 @@ export default function BalancePage() {
             ))}
           </ul>
         </>
-      )}
-    </div>
+      ) : null}
+    </PageFrame>
   );
 }

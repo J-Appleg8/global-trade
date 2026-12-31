@@ -162,8 +162,11 @@ def test_product_detail_chapter_has_reporters_and_no_hs_partners():
     assert body["product"]["code"] == "27"
     assert body["top_reporters"]
     assert body["top_reporters"][0]["value"] >= body["top_reporters"][-1]["value"]
-    assert body["partners_available"] is False
-    assert body["top_partners"] == []
+    if body["top_partners"]:
+        assert body["partners_available"] is True
+        assert body["partner_scope"] in {body["product"]["code"], "TOTAL"}
+    else:
+        assert body["partners_available"] is False
     assert stored_count() == before
 
 

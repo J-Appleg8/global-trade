@@ -12,6 +12,7 @@ import {
   type TimelineStop,
 } from "./api";
 import { navigate, queryParam } from "./nav";
+import PageFrame from "./PageFrame";
 import Pager from "./Pager";
 import TimeScrubber from "./TimeScrubber";
 
@@ -88,12 +89,17 @@ export default function ProductPage({ code }: { code: string }) {
   }, []);
 
   useEffect(() => {
+    setData(null);
+    setError(null);
     fetchProduct(code, period, flow, 50, offset)
       .then((payload) => {
         setData(payload);
         setError(null);
       })
-      .catch((err: Error) => setError(err.message));
+      .catch((err: Error) => {
+        setData(null);
+        setError(err.message);
+      });
   }, [code, period, flow, offset]);
 
   function go(nextPeriod: PeriodKind, nextFlow: Flow) {
@@ -104,7 +110,10 @@ export default function ProductPage({ code }: { code: string }) {
   }
 
   return (
-    <div className="detail-page">
+    <PageFrame
+      title="Product"
+      controls={
+        <>
       <div className="detail-toolbar">
         <label>
           HS code
@@ -114,6 +123,9 @@ export default function ProductPage({ code }: { code: string }) {
               navigate(`/product/${event.target.value}?period=${period}&flow=${flow}`)
             }
           >
+            {(catalog?.products || []).some((product) => product.code === code) ? null : (
+              <option value={code}>{code}</option>
+            )}
             {(catalog?.products || []).map((product) => (
               <option key={product.code} value={product.code}>
                 {product.code} {product.name}
@@ -155,17 +167,20 @@ export default function ProductPage({ code }: { code: string }) {
           </button>
         </div>
       </div>
+        </>
+      }
+    >
 
       {error ? <p className="error">{error}</p> : null}
-      {!data ? (
+      {!data && !error ? (
         <p>Loading stored product rows…</p>
-      ) : (
+      ) : null}
+      {data ? (
         <>
           <header className="detail-header">
             <h1>
               {data.product.code} {data.product.name}
             </h1>
-            <p className="source">Source: UN Comtrade</p>
             <p>
               {data.period.label}. {data.flow === "X" ? "Exports" : "Imports"}.
             </p>
@@ -186,9 +201,13 @@ export default function ProductPage({ code }: { code: string }) {
               onOpen={(row) => navigate(`/country/${row.code}?period=${period}`)}
             />
             <RankTable
-              title="Top partners"
+              title={
+                data.partner_scope === "TOTAL" && data.product.code !== "TOTAL"
+                  ? "Top partners (TOTAL trade)"
+                  : "Top partners"
+              }
               rows={data.top_partners}
-              empty="No stored partner rows for this HS code. Partner slices in Postgres are TOTAL trade only."
+              empty="No stored partner rows for this HS code or for TOTAL trade in this period."
             />
             <RankTable
               title="Stored HS breakdown"
@@ -202,7 +221,7 @@ export default function ProductPage({ code }: { code: string }) {
             />
           </div>
 
-          <section className="detail-card yoy-card">
+          <section className="detail-card yoy-card money-card">
             <h2>Stored trend</h2>
             <table>
               <thead>
@@ -226,7 +245,7 @@ export default function ProductPage({ code }: { code: string }) {
             </table>
           </section>
 
-          <section className="detail-card yoy-card">
+          <section className="detail-card yoy-card money-card">
             <h2>Stored period comparison</h2>
             <p>{data.yoy.note}</p>
             {data.yoy.available ? (
@@ -281,7 +300,7 @@ export default function ProductPage({ code }: { code: string }) {
             <li>Stored observation count: {data.observation_count}.</li>
           </ul>
         </>
-      )}
-    </div>
+      ) : null}
+    </PageFrame>
   );
 }

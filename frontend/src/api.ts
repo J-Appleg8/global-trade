@@ -212,6 +212,7 @@ export type ProductDetailPayload = {
   missing: boolean;
   top_reporters: NamedValue[];
   partners_available: boolean;
+  partner_scope?: string;
   top_partners: NamedValue[];
   yoy: {
     available: boolean;

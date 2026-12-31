@@ -4,14 +4,41 @@ from db import apply_schema, get_conn
 from ingest import mark_slice, slice_recorded, upsert_obs
 
 PREVIEW_CAP = 500
-PARTNER_SLICES = [
-    {"freq": "A", "period": "2025", "reporter": 842, "flow": "X"},
-    {"freq": "A", "period": "2025", "reporter": 842, "flow": "M"},
-    {"freq": "A", "period": "2025", "reporter": 156, "flow": "X"},
-    {"freq": "A", "period": "2025", "reporter": 156, "flow": "M"},
-    {"freq": "M", "period": "202611", "reporter": 757, "flow": "X"},
-    {"freq": "M", "period": "202611", "reporter": 757, "flow": "M"},
-]
+
+
+def missing_partner_slices(conn) -> list[dict]:
+    rows = conn.execute(
+        """
+        SELECT DISTINCT t.freq, t.period, t.reporter_code
+        FROM trade_obs t
+        JOIN countries c ON c.code = t.reporter_code
+        WHERE t.partner_code = 0
+          AND t.cmd_code = 'TOTAL'
+          AND c.is_group = FALSE
+          AND NOT EXISTS (
+            SELECT 1
+            FROM trade_obs p
+            WHERE p.freq = t.freq
+              AND p.period = t.period
+              AND p.reporter_code = t.reporter_code
+              AND p.partner_code <> 0
+              AND p.cmd_code = 'TOTAL'
+          )
+        ORDER BY t.freq, t.period, t.reporter_code
+        """
+    ).fetchall()
+    specs = []
+    for row in rows:
+        for flow in ("X", "M"):
+            specs.append(
+                {
+                    "freq": row["freq"],
+                    "period": row["period"],
+                    "reporter": row["reporter_code"],
+                    "flow": flow,
+                }
+            )
+    return specs
 
 
 def store_partner_slice(conn, spec: dict) -> int:
@@ -53,7 +80,9 @@ def main() -> None:
     lock_conn = hold_ingest_lock()
     try:
         with get_conn() as conn:
-            for spec in PARTNER_SLICES:
+            specs = missing_partner_slices(conn)
+            print(f"partner slices to load: {len(specs)}")
+            for spec in specs:
                 store_partner_slice(conn, spec)
         print("partner slice load complete")
     finally:

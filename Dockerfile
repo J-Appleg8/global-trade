@@ -17,7 +17,6 @@ COPY frontend /app/frontend
 COPY scripts/docker-entrypoint.sh /app/scripts/docker-entrypoint.sh
 RUN chmod +x /app/scripts/docker-entrypoint.sh
 
-ENV DATABASE_URL=postgresql://trade:trade@postgres:5432/global_trade
 ENV PYTHONUNBUFFERED=1
 
 EXPOSE 8000

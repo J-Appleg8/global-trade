@@ -4,10 +4,11 @@ from contextlib import contextmanager
 import psycopg
 from psycopg.rows import dict_row
 
-DATABASE_URL = os.environ.get(
-    "DATABASE_URL",
-    "postgresql://trade:trade@127.0.0.1:5432/global_trade",
-)
+def database_url() -> str:
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        raise RuntimeError("DATABASE_URL is missing")
+    return url
 BACKEND_DIR = os.path.dirname(__file__)
 MIGRATIONS = (
     (1, os.path.join(BACKEND_DIR, "schema.sql")),
@@ -18,7 +19,7 @@ MIGRATIONS = (
 
 
 def connect():
-    return psycopg.connect(DATABASE_URL, row_factory=dict_row)
+    return psycopg.connect(database_url(), row_factory=dict_row)
 
 
 @contextmanager

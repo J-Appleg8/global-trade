@@ -13,6 +13,7 @@ import {
   type TimelineStop,
 } from "./api";
 import { navigate, queryParam } from "./nav";
+import PageFrame from "./PageFrame";
 import TimeScrubber from "./TimeScrubber";
 
 function periodFromQuery(): PeriodKind {
@@ -83,12 +84,17 @@ export default function CountryPage({ code }: { code: number }) {
   }, []);
 
   useEffect(() => {
+    setData(null);
+    setError(null);
     fetchCountry(code, period)
       .then((payload) => {
         setData(payload);
         setError(null);
       })
-      .catch((err: Error) => setError(err.message));
+      .catch((err: Error) => {
+        setData(null);
+        setError(err.message);
+      });
   }, [code, period]);
 
   useEffect(() => {
@@ -103,7 +109,10 @@ export default function CountryPage({ code }: { code: number }) {
   }
 
   return (
-    <div className="detail-page">
+    <PageFrame
+      title="Country"
+      controls={
+        <>
       <div className="detail-toolbar">
         <label>
           Country
@@ -111,6 +120,9 @@ export default function CountryPage({ code }: { code: number }) {
             value={code}
             onChange={(event) => navigate(`/country/${event.target.value}?period=${period}`)}
           >
+            {(catalog?.countries || []).some((country) => country.code === code) ? null : (
+              <option value={code}>{code}</option>
+            )}
             {(catalog?.countries || []).map((country) => (
               <option key={country.code} value={country.code}>
                 {country.name}
@@ -148,15 +160,18 @@ export default function CountryPage({ code }: { code: number }) {
           onChange={changePeriod}
         />
       </div>
+        </>
+      }
+    >
 
       {error ? <p className="error">{error}</p> : null}
-      {!data ? (
+      {!data && !error ? (
         <p>Loading stored country rows…</p>
-      ) : (
+      ) : null}
+      {data ? (
         <>
           <header className="detail-header">
             <h1>{data.country.name}</h1>
-            <p className="source">Source: UN Comtrade</p>
             <p>{data.period.label}</p>
           </header>
 
@@ -220,7 +235,7 @@ export default function CountryPage({ code }: { code: number }) {
             />
           </div>
 
-          <section className="detail-card yoy-card">
+          <section className="detail-card yoy-card money-card">
             <h2>Stored trend</h2>
             <table>
               <thead>
@@ -244,7 +259,7 @@ export default function CountryPage({ code }: { code: number }) {
             </table>
           </section>
 
-          <section className="detail-card yoy-card">
+          <section className="detail-card yoy-card money-card">
             <h2>Stored period comparison</h2>
             <p>{data.yoy.note}</p>
             {data.yoy.available ? (
@@ -279,7 +294,7 @@ export default function CountryPage({ code }: { code: number }) {
             <li>Stored observation count: {data.observation_count}.</li>
           </ul>
         </>
-      )}
-    </div>
+      ) : null}
+    </PageFrame>
   );
 }

@@ -86,7 +86,7 @@ def period_payload(conn, stored: dict | None, freq: str, period: str, kind: str 
         "freq": freq,
         "period": period,
         "label": stored["label"] if stored else period_label(freq, period),
-        "reporter_count": stored["reporter_count"] if stored else reporter_count,
+        "reporter_count": reporter_count,
         "available": reporter_count > 0,
     }
 
@@ -1211,6 +1211,21 @@ def product_detail(
             (spec["freq"], spec["period"], flow, cmd_code),
         ).fetchall()
         partners = named_partners(countries, partner_rows)
+        partner_scope = cmd_code
+        if not partners and cmd_code != "TOTAL":
+            total_rows = conn.execute(
+                """
+                SELECT partner_code, SUM(primary_value) AS primary_value
+                FROM trade_obs
+                WHERE freq = %s AND period = %s AND partner_code <> 0
+                  AND flow_code = %s AND cmd_code = 'TOTAL'
+                GROUP BY partner_code
+                """,
+                (spec["freq"], spec["period"], flow),
+            ).fetchall()
+            partners = named_partners(countries, total_rows)
+            if partners:
+                partner_scope = "TOTAL"
         payload = {
             "source": "UN Comtrade",
             "observation_count": observation_count(conn),
@@ -1224,6 +1239,7 @@ def product_detail(
             "missing": not reporters,
             "top_reporters": reporters,
             "partners_available": bool(partners),
+            "partner_scope": partner_scope,
             "top_partners": partners[:15],
             "yoy": product_yoy(conn, countries, cmd_code, flow, limit, offset),
             "notes": [
