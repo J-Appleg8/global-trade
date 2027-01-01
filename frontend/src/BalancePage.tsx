@@ -166,7 +166,7 @@ export default function BalancePage() {
                       </td>
                       <td>{formatUsd(row.exports)}</td>
                       <td>{formatUsd(row.imports)}</td>
-                      <td className={row.balance >= 0 ? "surplus" : "deficit"}>
+                      <td className={(Number(row.balance) || 0) >= 0 ? "surplus" : "deficit"}>
                         {formatUsd(row.balance)}
                       </td>
                     </tr>

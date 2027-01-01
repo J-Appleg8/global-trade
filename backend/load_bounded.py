@@ -81,11 +81,17 @@ def slice_status(conn, freq: str, period: str, slice_key: str) -> dict | None:
     ).fetchone()
 
 
-def store_stream(conn, freq: str, **params) -> tuple[int, bool]:
+def drop_world_partner(row: dict) -> bool:
+    return str(row.get("partnerCode") or "") in {"", "0"}
+
+
+def store_stream(conn, freq: str, drop_world: bool = False, **params) -> tuple[int, bool]:
     stored = 0
     counter: dict[str, int] = {}
     batch: list[dict] = []
     for row in iter_keyed_csv(freq, counter=counter, **params):
+        if drop_world and drop_world_partner(row):
+            continue
         batch.append(row)
         if len(batch) >= BATCH:
             stored += upsert_obs(conn, batch)
@@ -111,7 +117,8 @@ def store_keyed_slice(
     if existing and not refresh and not existing["truncated"]:
         print(f"  {slice_key}: skip stored slice")
         return existing["row_count"]
-    stored, full = store_stream(conn, freq, period=period, **params)
+    drop_world = slice_key.startswith("partners_")
+    stored, full = store_stream(conn, freq, drop_world=drop_world, period=period, **params)
     truncated = full
     if full and "reporterCode" not in params and reporter_codes:
         stored = 0
@@ -120,6 +127,7 @@ def store_keyed_slice(
             added, reporter_full = store_stream(
                 conn,
                 freq,
+                drop_world=drop_world,
                 period=period,
                 reporterCode=reporter,
                 **params,
@@ -130,6 +138,7 @@ def store_keyed_slice(
                     added, chapter_full = store_stream(
                         conn,
                         freq,
+                        drop_world=drop_world,
                         period=period,
                         reporterCode=reporter,
                         cmdCode=chapter,
@@ -146,6 +155,7 @@ def store_keyed_slice(
             added, chapter_full = store_stream(
                 conn,
                 freq,
+                drop_world=drop_world,
                 period=period,
                 cmdCode=chapter,
                 **{key: value for key, value in params.items() if key != "cmdCode"},

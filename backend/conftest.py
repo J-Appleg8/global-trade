@@ -14,6 +14,8 @@ COPY_TABLES = (
     "trade_obs",
     "slice_index",
     "comtrade_gate",
+    "stored_reporters",
+    "stored_hs_codes",
 )
 
 
@@ -75,6 +77,23 @@ def copy_live_rows(live_url: str, test_url: str) -> None:
                     f"INSERT INTO {table} ({col_sql}) VALUES ({placeholders})",
                     [tuple(row[col] for col in columns) for row in rows],
                 )
+        test.execute("DELETE FROM stored_reporters")
+        test.execute(
+            """
+            INSERT INTO stored_reporters (reporter_code)
+            SELECT DISTINCT reporter_code FROM trade_obs
+            """
+        )
+        test.execute("DELETE FROM stored_hs_codes")
+        test.execute(
+            """
+            INSERT INTO stored_hs_codes (cmd_code, row_count)
+            SELECT cmd_code, COUNT(*)::integer
+            FROM trade_obs
+            WHERE cmd_code <> 'TOTAL'
+            GROUP BY cmd_code
+            """
+        )
         test.commit()
     finally:
         live.close()
@@ -86,9 +105,11 @@ LIVE_DATABASE_URL = os.environ.get("DATABASE_URL")
 if not LIVE_DATABASE_URL:
     raise RuntimeError("DATABASE_URL is missing")
 TEST_DATABASE_URL = ensure_test_database(LIVE_DATABASE_URL)
-os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 
 from db import apply_schema  # noqa: E402
 
+os.environ["DATABASE_URL"] = LIVE_DATABASE_URL
+apply_schema()
+os.environ["DATABASE_URL"] = TEST_DATABASE_URL
 apply_schema()
 copy_live_rows(LIVE_DATABASE_URL, TEST_DATABASE_URL)

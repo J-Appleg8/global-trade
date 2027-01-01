@@ -60,7 +60,7 @@ def test_apply_schema_adds_constraints_without_dropping_rows():
         again = constraint_names(conn)
     assert CONSTRAINTS <= names
     assert CONSTRAINTS <= again
-    assert versions == [1, 2, 3, 4]
+    assert versions == [1, 2, 3, 4, 5]
     with get_conn() as conn:
         value_type = conn.execute(
             """
@@ -190,3 +190,18 @@ def test_trade_obs_rejects_invalid_codes():
         conn.execute("DELETE FROM trade_obs WHERE period IN ('2096', '2095', '20961')")
         conn.execute("DELETE FROM countries WHERE code = 999101")
         conn.execute("DELETE FROM periods WHERE freq = 'A' AND period = '2096'")
+
+
+def test_reference_tables_reject_illegal_levels_and_iso_lengths():
+    apply_schema()
+    reject(
+        "INSERT INTO hs_codes (code, name, aggr_level) VALUES ('BAD_NEG', 'bad', -1)",
+        psycopg.errors.CheckViolation,
+    )
+    reject(
+        """
+        INSERT INTO countries (code, iso2, iso3, name, is_group)
+        VALUES (9001, 'TOOLONG_ISO2', 'WAYTOOLONG_ISO3', 'Bad Lengths', FALSE)
+        """,
+        psycopg.errors.CheckViolation,
+    )

@@ -1,4 +1,4 @@
-import { chromium } from "playwright";
+import { chromium } from "../frontend/node_modules/playwright/index.mjs";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -79,14 +79,14 @@ const yearIndex = await page.evaluate(() => {
 });
 await slider.fill(String(Math.min(yearIndex, max)));
 await page.getByRole("button", { name: "Prior year" }).click();
-await page.waitForFunction(() => document.body.innerText.includes("Prior year (2025)"));
+await page.waitForFunction(() => document.body.innerText.includes("Year 2025"));
 await page.waitForSelector("svg.world-map path.country");
 
 const usa = await findCountryPath(page, "USA");
 await usa.click({ force: true });
 await page.waitForURL(/\/country\/842/);
 await page.waitForFunction(() => document.body.innerText.includes("Top export partners"));
-await page.waitForFunction(() => document.body.innerText.includes("$2.2T") || document.body.innerText.includes("Prior year (2025)"));
+await page.waitForFunction(() => document.body.innerText.includes("$2.2T") || document.body.innerText.includes("Year 2025"));
 await page.waitForFunction(() => {
   const tables = Array.from(document.querySelectorAll(".detail-card"));
   const trend = tables.find((card) => card.textContent?.includes("Stored trend"));
@@ -109,7 +109,7 @@ await page.goto(`${base}/country/757?period=prior_month`, { waitUntil: "networki
 await page.waitForFunction(() => document.body.innerText.includes("Switzerland"));
 const swissText = await page.locator(".detail-page").innerText();
 if (!swissText.includes("Stored period comparison")) fail("Switzerland YoY heading missing");
-if (!swissText.includes("Prior month") || !swissText.includes("Prior year")) {
+if (!swissText.includes("September 2025") || !swissText.includes("Year 2025")) {
   fail(`Switzerland YoY periods missing: ${swissText.slice(0, 400)}`);
 }
 if (swissText.includes("Year-over-year comparison needs reporter totals")) {
@@ -126,7 +126,7 @@ const productText = await page.locator(".detail-page").innerText();
 if (!productText.includes("USA") && !productText.includes("United States")) {
   fail(`product 27 missing USA reporter: ${productText.slice(0, 400)}`);
 }
-if (!productText.includes("Partner slices in Postgres are TOTAL trade only")) {
+if (!productText.includes("Partner rows in this store are TOTAL trade")) {
   fail(`product partners limitation missing: ${productText.slice(0, 400)}`);
 }
 if (!productText.includes("Switzerland")) fail("product YoY missing Switzerland");
@@ -143,8 +143,11 @@ await page.screenshot({
 await page.goto(`${base}/country/842?period=prior_month`, { waitUntil: "networkidle" });
 await page.waitForFunction(() => document.body.innerText.includes("USA") || document.body.innerText.includes("United States"));
 const usaMonth = await page.locator(".detail-page").innerText();
-if (!usaMonth.includes("No published reporter totals")) {
-  fail(`USA November 2026 should be missing: ${usaMonth.slice(0, 300)}`);
+if (!usaMonth.includes("September 2025")) {
+  fail(`USA prior month should be September 2025: ${usaMonth.slice(0, 300)}`);
+}
+if (usaMonth.includes("No published reporter totals")) {
+  fail(`USA September 2025 should have reporter totals: ${usaMonth.slice(0, 300)}`);
 }
 
 console.log(
@@ -154,7 +157,7 @@ console.log(
       firstBar,
       missingText,
       usaHasPartners: usaText.includes("Canada") || usaText.includes("Mexico"),
-      swissYoy: swissText.includes("Prior year (2025)"),
+      swissYoy: swissText.includes("Year 2025") && swissText.includes("September 2025"),
       productHasUsa: productText.includes("USA") || productText.includes("United States"),
     },
     null,

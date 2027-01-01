@@ -80,6 +80,7 @@ def upsert_obs(conn, rows: list[dict]) -> int:
             """,
             parsed,
         )
+    refresh_store_summaries(conn)
     return len(parsed)
 
 
@@ -119,6 +120,35 @@ def mark_slice(
     )
 
 
+def _iso_code(value, length: int) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip()
+    if len(text) != length:
+        return None
+    return text
+
+
+def refresh_store_summaries(conn) -> None:
+    conn.execute("DELETE FROM stored_reporters")
+    conn.execute(
+        """
+        INSERT INTO stored_reporters (reporter_code)
+        SELECT DISTINCT reporter_code FROM trade_obs
+        """
+    )
+    conn.execute("DELETE FROM stored_hs_codes")
+    conn.execute(
+        """
+        INSERT INTO stored_hs_codes (cmd_code, row_count)
+        SELECT cmd_code, COUNT(*)::integer
+        FROM trade_obs
+        WHERE cmd_code <> 'TOTAL'
+        GROUP BY cmd_code
+        """
+    )
+
+
 def references_loaded(conn) -> bool:
     countries = conn.execute("SELECT COUNT(*) AS n FROM countries").fetchone()
     hs_codes = conn.execute("SELECT COUNT(*) AS n FROM hs_codes").fetchone()
@@ -138,8 +168,8 @@ def load_references(conn, refresh: bool = False):
         code = int(row["reporterCode"])
         countries[code] = (
             code,
-            row.get("reporterCodeIsoAlpha2"),
-            row.get("reporterCodeIsoAlpha3"),
+            _iso_code(row.get("reporterCodeIsoAlpha2"), 2),
+            _iso_code(row.get("reporterCodeIsoAlpha3"), 3),
             row.get("reporterDesc") or row.get("text") or str(code),
             bool(row.get("isGroup")),
         )
@@ -149,8 +179,8 @@ def load_references(conn, refresh: bool = False):
             continue
         countries[code] = (
             code,
-            row.get("PartnerCodeIsoAlpha2"),
-            row.get("PartnerCodeIsoAlpha3"),
+            _iso_code(row.get("PartnerCodeIsoAlpha2"), 2),
+            _iso_code(row.get("PartnerCodeIsoAlpha3"), 3),
             row.get("PartnerDesc") or row.get("text") or str(code),
             bool(row.get("isGroup")),
         )
@@ -174,6 +204,8 @@ def load_references(conn, refresh: bool = False):
                 continue
             name = str(row.get("text") or code)
             level = int(row.get("aggrLevel") or 0)
+            if level not in {0, 2, 4, 6}:
+                continue
             hs_values.append((code, name, level))
         cur.executemany(
             """
