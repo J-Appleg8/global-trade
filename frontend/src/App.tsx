@@ -20,6 +20,7 @@ import {
   type TrendMapPayload,
 } from "./api";
 import BarChart from "./BarChart";
+import LoadControl from "./LoadControl";
 import { navigate } from "./nav";
 import TimeScrubber from "./TimeScrubber";
 import WorldMap from "./WorldMap";
@@ -73,6 +74,7 @@ export default function App() {
   const [hover, setHover] = useState<{ iso3: string; name: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [dataEpoch, setDataEpoch] = useState(0);
 
   useEffect(() => {
     fetchMeta()
@@ -81,7 +83,7 @@ export default function App() {
     fetchTimeline()
       .then((payload) => setStops(payload.stops))
       .catch((err: Error) => setError(err.message));
-  }, []);
+  }, [dataEpoch]);
 
   useEffect(() => {
     setLoading(true);
@@ -89,7 +91,7 @@ export default function App() {
     fetchTrendMap(metric)
       .then(setTrendMap)
       .catch((err: Error) => setError(err.message));
-  }, [metric]);
+  }, [metric, dataEpoch]);
 
   useEffect(() => {
     const stop = stops.find((item) => item.id === period || item.kind === period);
@@ -140,7 +142,7 @@ export default function App() {
       })
       .catch((err: Error) => setError(err.message))
       .finally(() => setLoading(false));
-  }, [period, metric, stops, trendMap]);
+  }, [period, metric, stops, trendMap, dataEpoch]);
 
   useEffect(() => {
     if (mode !== "bilateral" || !selected) {
@@ -387,6 +389,7 @@ export default function App() {
           {bilateral?.truncated ? <p>Partner preview hit the 500-row cap.</p> : null}
           {loading ? <p>Loading stored slices…</p> : null}
           {error ? <p className="error">{error}</p> : null}
+          <LoadControl onFinished={() => setDataEpoch((value) => value + 1)} />
           <p className="page-links">
             <button
               className="linkish"

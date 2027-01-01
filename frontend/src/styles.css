@@ -514,6 +514,48 @@ h1 {
   margin: 6px 0;
 }
 
+.load-control {
+  margin: 12px 0 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.load-control h2 {
+  margin: 0 0 6px;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+.load-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.load-actions button {
+  border: 1px solid var(--border-strong);
+  background: var(--bg-control);
+  color: var(--text);
+  border-radius: 8px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.load-actions button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.load-actions .load-refresh {
+  border-color: transparent;
+  background: transparent;
+  color: var(--accent);
+  text-decoration: underline;
+  padding: 6px 4px;
+}
+
 @media (max-width: 800px) {
   .topbar {
     flex-direction: column;

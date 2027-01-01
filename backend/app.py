@@ -5,9 +5,13 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
 
+from comtrade import MissingApiKey
+from comtrade_gate import IngestBusy
 from db import apply_schema, get_conn
 from ingest import VOLUME_HS6
+from load_job import load_status, start_load
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 DIST = os.path.realpath(os.path.join(ROOT, "frontend", "dist"))
@@ -582,6 +586,26 @@ def product_yoy(
             else "Year-over-year comparison needs this product in both the prior month and the prior year."
         ),
     }
+
+
+class LoadRequest(BaseModel):
+    refresh: bool = False
+
+
+@app.get("/api/load")
+def get_load():
+    return load_status()
+
+
+@app.post("/api/load")
+def post_load(body: LoadRequest | None = None):
+    refresh = bool(body.refresh) if body is not None else False
+    try:
+        return start_load(refresh=refresh)
+    except MissingApiKey as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except IngestBusy as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
 
 
 @app.get("/api/meta")
