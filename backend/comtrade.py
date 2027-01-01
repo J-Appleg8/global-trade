@@ -1,6 +1,9 @@
 import csv
+import math
 import os
+import re
 from collections.abc import Iterator
+from decimal import Decimal, InvalidOperation
 from typing import Any
 from urllib.parse import urlparse
 
@@ -162,6 +165,10 @@ def iter_keyed_csv(
     raise RuntimeError(f"Comtrade request failed: {url}") from last_error
 
 
+ANNUAL_PERIOD = re.compile(r"^[0-9]{4}$")
+MONTHLY_PERIOD = re.compile(r"^[0-9]{6}$")
+
+
 def parse_obs(row: dict[str, Any]) -> tuple | None:
     try:
         freq = str(row["freqCode"])
@@ -169,14 +176,29 @@ def parse_obs(row: dict[str, Any]) -> tuple | None:
         reporter = int(row["reporterCode"])
         partner = int(row["partnerCode"])
         flow = str(row["flowCode"])
-        cmd = str(row["cmdCode"])
+        cmd = str(row["cmdCode"]).strip()
     except (KeyError, TypeError, ValueError):
+        return None
+    if freq not in {"A", "M"}:
+        return None
+    if freq == "A" and not ANNUAL_PERIOD.match(period):
+        return None
+    if freq == "M" and (
+        not MONTHLY_PERIOD.match(period) or period[4:6] < "01" or period[4:6] > "12"
+    ):
+        return None
+    if reporter < 0 or partner < 0:
         return None
     if flow not in {"X", "M"}:
         return None
-    value = row.get("primaryValue")
-    qty = row.get("qty")
-    net_wgt = row.get("netWgt")
+    if not cmd:
+        return None
+    try:
+        value = _optional_decimal(row.get("primaryValue"))
+        qty = _optional_decimal(row.get("qty"))
+        net_wgt = _optional_decimal(row.get("netWgt"))
+    except (InvalidOperation, ValueError):
+        return None
     classification = row.get("classificationCode")
     if classification == "":
         classification = None
@@ -187,14 +209,25 @@ def parse_obs(row: dict[str, Any]) -> tuple | None:
         partner,
         flow,
         cmd,
-        _optional_float(value),
-        _optional_float(qty),
-        _optional_float(net_wgt),
+        value,
+        qty,
+        net_wgt,
         None if classification is None else str(classification),
     )
 
 
-def _optional_float(value: Any) -> float | None:
+def _optional_decimal(value: Any) -> Decimal | None:
     if value is None or value == "":
         return None
-    return float(value)
+    if isinstance(value, float) and not math.isfinite(value):
+        raise ValueError("non-finite amount")
+    if isinstance(value, Decimal):
+        number = value
+    else:
+        text = str(value).strip()
+        if text.lower() in {"nan", "inf", "+inf", "-inf", "infinity", "+infinity", "-infinity"}:
+            raise ValueError("non-finite amount")
+        number = Decimal(text)
+    if not number.is_finite():
+        raise ValueError("non-finite amount")
+    return number

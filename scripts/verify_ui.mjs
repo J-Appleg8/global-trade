@@ -1,4 +1,4 @@
-import { chromium } from "playwright";
+import { chromium } from "../frontend/node_modules/playwright/index.mjs";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -67,22 +67,34 @@ if (!hoverText.includes("Exports:")) fail(`hover card missing exports: ${hoverTe
 if (hoverText.includes("No published reporter totals")) fail(`USA should have totals: ${hoverText}`);
 await page.screenshot({ path: path.join(outDir, "hover_usa_totals.png"), fullPage: true });
 
+const yearMap = await fetch(`${base}/api/map?period=prior_year&metric=export_value`).then((res) => res.json());
+const monthMap = await fetch(`${base}/api/map?period=prior_month&metric=export_value`).then((res) => res.json());
+if (yearMap.period?.label !== "Year 2025") fail(`expected Year 2025, got ${yearMap.period?.label}`);
+if (monthMap.period?.label !== "September 2025") fail(`expected September 2025, got ${monthMap.period?.label}`);
+
 await page.getByRole("button", { name: "Prior month" }).click();
-await page.waitForFunction(() => document.body.innerText.includes("Prior month (November 2026)"));
-await page.waitForFunction(() => document.body.innerText.includes("Reporters with totals: 1"));
+await page.waitForFunction(() => document.body.innerText.includes("September 2025"));
+await page.waitForFunction(
+  (count) => document.body.innerText.includes(`Reporters with totals: ${count}`),
+  monthMap.present_count,
+);
 await hoverCountry(page, "Switzerland");
 const swiss = await page.locator(".hover-card").innerText();
 if (!swiss.includes("Switzerland")) fail(`expected Switzerland hover, got ${swiss}`);
 if (!swiss.includes("Exports:")) fail(`Switzerland hover missing exports: ${swiss}`);
 await hoverCountry(page, "USA");
 const usaMonth = await page.locator(".hover-card").innerText();
-if (!usaMonth.includes("No published reporter totals")) {
-  fail(`USA should be missing in November 2026: ${usaMonth}`);
+if (!usaMonth.includes("Imports:") || !usaMonth.includes("Exports:")) {
+  fail(`USA September 2025 hover missing totals: ${usaMonth}`);
 }
 await page.screenshot({ path: path.join(outDir, "period_prior_month_missing.png"), fullPage: true });
 
 await page.getByRole("button", { name: "Prior year" }).click();
-await page.waitForFunction(() => document.body.innerText.includes("Prior year (2025)"));
+await page.waitForFunction(() => document.body.innerText.includes("Year 2025"));
+await page.waitForFunction(
+  (count) => document.body.innerText.includes(`Reporters with totals: ${count}`),
+  yearMap.present_count,
+);
 
 await page.locator("select").selectOption("export_volume");
 await page.waitForFunction(() => document.body.innerText.includes("stored HS6 bulk-product basket"));

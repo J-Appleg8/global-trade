@@ -100,7 +100,9 @@ export default function CountryPage({ code }: { code: number }) {
   useEffect(() => {
     fetchCountryTrend(code)
       .then(setTrend)
-      .catch((err: Error) => setError(err.message));
+      .catch((err: Error) => {
+        setError((current) => current ?? err.message);
+      });
   }, [code]);
 
   function changePeriod(next: PeriodKind) {

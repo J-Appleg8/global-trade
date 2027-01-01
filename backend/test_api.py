@@ -41,7 +41,7 @@ def test_prior_year_map_has_export_values_and_missing_countries():
     assert len(usa_rows) == 1
     usa = usa_rows[0]
     assert usa["missing"] is False
-    assert usa["exports"] is None or usa["exports"] > 0
+    assert usa["exports"] is None or float(usa["exports"]) > 0
 
 
 def test_period_filter_changes_coverage():
@@ -81,9 +81,9 @@ def test_balance_ranks_usa_partners_by_exports_minus_imports():
     assert body["message"] is None
     partners = body["partners"]
     assert partners
-    balances = [row["balance"] for row in partners]
+    balances = [float(row["balance"]) for row in partners]
     assert balances == sorted(balances, reverse=True)
-    assert partners[0]["balance"] == partners[0]["exports"] - partners[0]["imports"]
+    assert float(partners[0]["balance"]) == float(partners[0]["exports"]) - float(partners[0]["imports"])
     assert body["limit"] == 50
     assert body["total"] >= len(partners)
     page = client.get(
@@ -111,13 +111,17 @@ def test_top_partners_lists_reporters_with_stored_partner_rows():
     assert "USA" in names
     assert "China" in names
     for row in year_body["reporters"]:
-        assert row["total_trade"] == row["exports"] + row["imports"]
+        assert float(row["total_trade"]) == float(row["exports"]) + float(row["imports"])
         assert row["partner_name"]
     month = client.get("/api/top-partners", params={"period": "prior_month"})
     assert month.status_code == 200
     month_body = month.json()
-    assert month_body["available"] is True
-    assert [row["reporter_name"] for row in month_body["reporters"]] == ["Switzerland"]
+    aliases = client.get("/api/meta").json()["aliases"]
+    assert aliases["prior_month"]["period"] == "202509"
+    assert aliases["prior_month"]["label"] == "September 2025"
+    assert month_body["available"] is False
+    assert month_body["reporters"] == []
+    assert month_body["message"] == "No stored partner slices for this period."
     empty = client.get("/api/top-partners", params={"period": "M:202610"})
     assert empty.status_code == 200
     empty_body = empty.json()
@@ -135,8 +139,8 @@ def test_country_detail_usa_uses_stored_totals():
     assert body["source"] == "UN Comtrade"
     assert body["country"]["iso3"] == "USA"
     assert body["missing"] is False
-    assert body["exports"] > 0
-    assert body["imports"] > 0
+    assert float(body["exports"]) > 0
+    assert float(body["imports"]) > 0
     assert body["top_export_products"]
     assert body["top_import_products"]
     assert stored_count() == before
@@ -150,8 +154,8 @@ def test_country_detail_switzerland_has_stored_period_comparison():
     assert body["missing"] is False
     assert body["top_export_products"]
     if body["yoy"]["available"]:
-        assert body["yoy"]["prior_month"]["exports"] > 0
-        assert body["yoy"]["prior_year"]["exports"] > 0
+        assert float(body["yoy"]["prior_month"]["exports"]) > 0
+        assert float(body["yoy"]["prior_year"]["exports"]) > 0
 
 
 def test_product_detail_chapter_has_reporters_and_no_hs_partners():
@@ -161,7 +165,7 @@ def test_product_detail_chapter_has_reporters_and_no_hs_partners():
     body = response.json()
     assert body["product"]["code"] == "27"
     assert body["top_reporters"]
-    assert body["top_reporters"][0]["value"] >= body["top_reporters"][-1]["value"]
+    assert float(body["top_reporters"][0]["value"]) >= float(body["top_reporters"][-1]["value"])
     if body["top_partners"]:
         assert body["partners_available"] is True
         assert body["partner_scope"] in {body["product"]["code"], "TOTAL"}
@@ -296,3 +300,81 @@ def test_parse_obs_keeps_classification_code():
     )
     assert parsed is not None
     assert parsed[-1] == "H6"
+    assert str(parsed[6]) == "1"
+
+
+def test_parse_obs_rejects_invalid_and_non_finite_rows():
+    good = {
+        "freqCode": "A",
+        "period": "2025",
+        "reporterCode": "842",
+        "partnerCode": "0",
+        "flowCode": "X",
+        "cmdCode": "TOTAL",
+        "primaryValue": "1234567890123456.7",
+        "qty": None,
+        "netWgt": None,
+    }
+    parsed = parse_obs(good)
+    assert parsed is not None
+    assert str(parsed[6]) == "1234567890123456.7"
+    assert parse_obs({**good, "freqCode": "BOGUS"}) is None
+    assert parse_obs({**good, "period": "NOT_A_PERIOD"}) is None
+    assert parse_obs({**good, "partnerCode": "-99"}) is None
+    assert parse_obs({**good, "primaryValue": "NaN"}) is None
+    assert parse_obs({**good, "primaryValue": "N/A"}) is None
+
+
+def test_meta_observation_count_matches_trade_obs():
+    from db import get_conn
+
+    body = client.get("/api/meta").json()
+    with get_conn() as conn:
+        counted = conn.execute("SELECT COUNT(*) AS n FROM trade_obs").fetchone()["n"]
+    assert body["observation_count"] == counted
+    with get_conn() as conn:
+        for row in body["periods"]:
+            stored_total = conn.execute(
+                """
+                SELECT COUNT(DISTINCT reporter_code) AS n
+                FROM trade_obs
+                WHERE freq = %s AND period = %s AND partner_code = 0 AND cmd_code = 'TOTAL'
+                """,
+                (row["freq"], row["period"]),
+            ).fetchone()["n"]
+            assert row["reporter_count"] == stored_total
+    aliases = body["aliases"]
+    year = next(item for item in body["periods"] if item["id"] == aliases["prior_year"]["id"])
+    month = next(item for item in body["periods"] if item["id"] == aliases["prior_month"]["id"])
+    assert year["reporter_count"] == aliases["prior_year"]["reporter_count"]
+    assert month["reporter_count"] == aliases["prior_month"]["reporter_count"]
+
+
+def test_catalog_pages_countries_and_products_separately():
+    response = client.get(
+        "/api/catalog",
+        params={
+            "country_limit": 5,
+            "country_offset": 0,
+            "product_limit": 5,
+            "product_offset": 0,
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body["countries"]) <= 5
+    assert len(body["products"]) <= 5
+    assert body["country_total"] >= len(body["countries"])
+    assert body["product_total"] >= len(body["products"])
+    later = client.get(
+        "/api/catalog",
+        params={
+            "country_limit": 5,
+            "country_offset": 110,
+            "product_limit": 5,
+            "product_offset": 0,
+        },
+    ).json()
+    assert later["products"]
+    assert later["country_offset"] == 110
+    assert later["product_offset"] == 0

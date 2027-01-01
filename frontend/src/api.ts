@@ -3,6 +3,7 @@ export type Metric = "export_value" | "export_volume" | "top_export" | "top_impo
 export type Flow = "X" | "M";
 export type Mode = "world" | "bilateral";
 export type Layout = "choropleth" | "bars";
+export type Amount = number | string | null;
 
 export type PeriodInfo = {
   kind: string | null;
@@ -37,10 +38,10 @@ export type CountryRow = {
   iso3: string | null;
   name: string;
   missing: boolean;
-  imports: number | null;
-  exports: number | null;
-  value: number | null;
-  display: number | string | null;
+  imports: Amount;
+  exports: Amount;
+  value: Amount;
+  display: Amount | string;
   product_code: string | null;
   product_name: string | null;
 };
@@ -80,7 +81,7 @@ export type BilateralPayload = {
   reporter: { code: number; name: string; iso3: string | null };
   flow: Flow;
   truncated: boolean;
-  partners: { code: number; iso3: string | null; name: string; value: number | null }[];
+  partners: { code: number; iso3: string | null; name: string; value: Amount }[];
   total?: number;
   limit?: number;
   offset?: number;
@@ -90,9 +91,9 @@ export type BalancePartner = {
   code: number;
   iso3: string | null;
   name: string;
-  exports: number;
-  imports: number;
-  balance: number;
+  exports: Amount;
+  imports: Amount;
+  balance: Amount;
 };
 
 export type BalancePayload = {
@@ -116,9 +117,9 @@ export type TopPartnerRow = {
   partner_code: number;
   partner_iso3: string | null;
   partner_name: string;
-  exports: number;
-  imports: number;
-  total_trade: number;
+  exports: Amount;
+  imports: Amount;
+  total_trade: Amount;
 };
 
 export type TopPartnersPayload = {
@@ -137,7 +138,7 @@ export type NamedValue = {
   code: number | string;
   iso3?: string | null;
   name: string;
-  value: number | null;
+  value: Amount;
 };
 
 export type CatalogPayload = {
@@ -147,8 +148,10 @@ export type CatalogPayload = {
   products: { code: string; name: string; aggr_level: number }[];
   country_total?: number;
   product_total?: number;
-  limit?: number;
-  offset?: number;
+  country_limit?: number;
+  country_offset?: number;
+  product_limit?: number;
+  product_offset?: number;
 };
 
 export type CountryDetailPayload = {
@@ -157,8 +160,8 @@ export type CountryDetailPayload = {
   period: PeriodInfo;
   country: { code: number; iso3: string | null; name: string };
   missing: boolean;
-  imports: number | null;
-  exports: number | null;
+  imports: Amount;
+  exports: Amount;
   partners_available: boolean;
   top_export_partners: NamedValue[];
   top_import_partners: NamedValue[];
@@ -166,8 +169,8 @@ export type CountryDetailPayload = {
   top_import_products: NamedValue[];
   yoy: {
     available: boolean;
-    prior_month: { period: PeriodInfo; imports: number | null; exports: number | null } | null;
-    prior_year: { period: PeriodInfo; imports: number | null; exports: number | null } | null;
+    prior_month: { period: PeriodInfo; imports: Amount; exports: Amount } | null;
+    prior_year: { period: PeriodInfo; imports: Amount; exports: Amount } | null;
     note: string;
   };
   notes: string[];
@@ -187,7 +190,7 @@ export type CoverageLimits = {
 export type ProductBreakdownRow = {
   code: string;
   name: string;
-  value: number | null;
+  value: Amount;
   reporter_count: number;
 };
 
@@ -197,10 +200,10 @@ export type TrendPoint = {
   grain: "month" | "year";
   available: boolean;
   reporter_count?: number;
-  value?: number | null;
+  value?: Amount;
   missing?: boolean;
-  imports?: number | null;
-  exports?: number | null;
+  imports?: Amount;
+  exports?: Amount;
 };
 
 export type ProductDetailPayload = {
@@ -222,8 +225,8 @@ export type ProductDetailPayload = {
       code: number;
       iso3: string | null;
       name: string;
-      prior_month: number | null;
-      prior_year: number | null;
+      prior_month: Amount;
+      prior_year: Amount;
     }[];
     total?: number;
     limit?: number;
@@ -260,28 +263,81 @@ export type CountryTrendPayload = {
   limits: CoverageLimits;
 };
 
-async function readJson<T>(url: string): Promise<T> {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function requireRecord(value: unknown, label: string): Record<string, unknown> {
+  if (!isRecord(value)) {
+    throw new Error(`${label} was not an object`);
+  }
+  return value;
+}
+
+function requireArray(value: unknown, label: string): unknown[] {
+  if (!Array.isArray(value)) {
+    throw new Error(`${label} was not a list`);
+  }
+  return value;
+}
+
+async function readJson(url: string): Promise<unknown> {
   const response = await fetch(url);
   if (!response.ok) {
     throw new Error(`${url} failed with ${response.status}`);
   }
-  return response.json() as Promise<T>;
+  return response.json();
 }
 
-export function fetchMeta() {
-  return readJson<MetaPayload>("/api/meta");
+function parseMeta(value: unknown): MetaPayload {
+  const body = requireRecord(value, "meta");
+  requireArray(body.periods, "meta.periods");
+  if (typeof body.observation_count !== "number") {
+    throw new Error("meta.observation_count missing");
+  }
+  return body as MetaPayload;
 }
 
-export function fetchTimeline() {
-  return readJson<TimelinePayload>("/api/timeline");
+function parseTimeline(value: unknown): TimelinePayload {
+  const body = requireRecord(value, "timeline");
+  requireArray(body.stops, "timeline.stops");
+  return body as TimelinePayload;
 }
 
-export function fetchMap(period: PeriodKind, metric: Metric) {
+function parseMap(value: unknown): MapPayload {
+  const body = requireRecord(value, "map");
+  requireRecord(body.period, "map.period");
+  requireArray(body.countries, "map.countries");
+  if (typeof body.metric !== "string") {
+    throw new Error("map.metric missing");
+  }
+  return body as MapPayload;
+}
+
+function parseTrendMap(value: unknown): TrendMapPayload {
+  const body = requireRecord(value, "trends/map");
+  requireArray(body.stops, "trends/map.stops");
+  requireRecord(body.snapshots, "trends/map.snapshots");
+  if (typeof body.metric !== "string") {
+    throw new Error("trends/map.metric missing");
+  }
+  return body as TrendMapPayload;
+}
+
+export async function fetchMeta() {
+  return parseMeta(await readJson("/api/meta"));
+}
+
+export async function fetchTimeline() {
+  return parseTimeline(await readJson("/api/timeline"));
+}
+
+export async function fetchMap(period: PeriodKind, metric: Metric) {
   const params = new URLSearchParams({ period, metric });
-  return readJson<MapPayload>(`/api/map?${params}`);
+  return parseMap(await readJson(`/api/map?${params}`));
 }
 
-export function fetchBilateral(reporter: number, period: PeriodKind, flow: Flow) {
+export async function fetchBilateral(reporter: number, period: PeriodKind, flow: Flow) {
   const params = new URLSearchParams({
     reporter: String(reporter),
     period,
@@ -289,39 +345,92 @@ export function fetchBilateral(reporter: number, period: PeriodKind, flow: Flow)
     limit: "500",
     offset: "0",
   });
-  return readJson<BilateralPayload>(`/api/bilateral?${params}`);
+  const body = requireRecord(await readJson(`/api/bilateral?${params}`), "bilateral");
+  requireArray(body.partners, "bilateral.partners");
+  return body as BilateralPayload;
 }
 
-export function fetchBalance(reporter: number, period: PeriodKind, limit = 50, offset = 0) {
+export async function fetchBalance(reporter: number, period: PeriodKind, limit = 50, offset = 0) {
   const params = new URLSearchParams({
     reporter: String(reporter),
     period,
     limit: String(limit),
     offset: String(offset),
   });
-  return readJson<BalancePayload>(`/api/balance?${params}`);
+  const body = requireRecord(await readJson(`/api/balance?${params}`), "balance");
+  requireArray(body.partners, "balance.partners");
+  return body as BalancePayload;
 }
 
-export function fetchTopPartners(period: PeriodKind, limit = 50, offset = 0) {
+export async function fetchTopPartners(period: PeriodKind, limit = 50, offset = 0) {
   const params = new URLSearchParams({
     period,
     limit: String(limit),
     offset: String(offset),
   });
-  return readJson<TopPartnersPayload>(`/api/top-partners?${params}`);
+  const body = requireRecord(await readJson(`/api/top-partners?${params}`), "top-partners");
+  requireArray(body.reporters, "top-partners.reporters");
+  return body as TopPartnersPayload;
 }
 
-export function fetchCatalog() {
-  const params = new URLSearchParams({ limit: "500", offset: "0" });
-  return readJson<CatalogPayload>(`/api/catalog?${params}`);
+async function fetchCatalogPage(
+  countryLimit: number,
+  countryOffset: number,
+  productLimit: number,
+  productOffset: number,
+) {
+  const params = new URLSearchParams({
+    country_limit: String(countryLimit),
+    country_offset: String(countryOffset),
+    product_limit: String(productLimit),
+    product_offset: String(productOffset),
+  });
+  const body = requireRecord(await readJson(`/api/catalog?${params}`), "catalog");
+  requireArray(body.countries, "catalog.countries");
+  requireArray(body.products, "catalog.products");
+  return body as CatalogPayload;
 }
 
-export function fetchCountry(code: number, period: PeriodKind) {
+export async function fetchCatalog() {
+  const pageSize = 50;
+  const countries: CatalogPayload["countries"] = [];
+  const products: CatalogPayload["products"] = [];
+  let countryOffset = 0;
+  let productOffset = 0;
+  let countryTotal = 0;
+  let productTotal = 0;
+  let observationCount = 0;
+  let source = "UN Comtrade";
+  do {
+    const page = await fetchCatalogPage(pageSize, countryOffset, pageSize, productOffset);
+    source = page.source;
+    observationCount = page.observation_count;
+    countryTotal = page.country_total || 0;
+    productTotal = page.product_total || 0;
+    countries.push(...page.countries);
+    products.push(...page.products);
+    countryOffset += page.countries.length;
+    productOffset += page.products.length;
+    if (page.countries.length === 0 && page.products.length === 0) break;
+  } while (countries.length < countryTotal || products.length < productTotal);
+  return {
+    source,
+    observation_count: observationCount,
+    countries,
+    products,
+    country_total: countryTotal,
+    product_total: productTotal,
+  };
+}
+
+export async function fetchCountry(code: number, period: PeriodKind) {
   const params = new URLSearchParams({ period });
-  return readJson<CountryDetailPayload>(`/api/country/${code}?${params}`);
+  const body = requireRecord(await readJson(`/api/country/${code}?${params}`), "country");
+  requireRecord(body.country, "country.country");
+  return body as CountryDetailPayload;
 }
 
-export function fetchProduct(
+export async function fetchProduct(
   cmd: string,
   period: PeriodKind,
   flow: Flow,
@@ -334,40 +443,74 @@ export function fetchProduct(
     limit: String(limit),
     offset: String(offset),
   });
-  return readJson<ProductDetailPayload>(`/api/products/${encodeURIComponent(cmd)}?${params}`);
+  const body = requireRecord(
+    await readJson(`/api/products/${encodeURIComponent(cmd)}?${params}`),
+    "product",
+  );
+  requireRecord(body.product, "product.product");
+  return body as ProductDetailPayload;
 }
 
-export function fetchProducts(limit = 500, offset = 0) {
-  const params = new URLSearchParams({
-    limit: String(limit),
-    offset: String(offset),
-  });
-  return readJson<ProductsIndexPayload>(`/api/products?${params}`);
+export async function fetchProducts() {
+  const pageSize = 50;
+  const products: ProductsIndexPayload["products"] = [];
+  let offset = 0;
+  let total = 0;
+  let source = "UN Comtrade";
+  let limits: ProductsIndexPayload["limits"] | null = null;
+  do {
+    const params = new URLSearchParams({
+      limit: String(pageSize),
+      offset: String(offset),
+    });
+    const body = requireRecord(await readJson(`/api/products?${params}`), "products");
+    const page = requireArray(body.products, "products.products") as ProductsIndexPayload["products"];
+    source = String(body.source || source);
+    total = Number(body.total || 0);
+    limits = body.limits as ProductsIndexPayload["limits"];
+    products.push(...page);
+    offset += page.length;
+    if (page.length === 0) break;
+  } while (products.length < total);
+  if (!limits) {
+    throw new Error("products.limits missing");
+  }
+  return { source, products, total, limits };
 }
 
-export function fetchTrendMap(metric: Metric) {
+export async function fetchTrendMap(metric: Metric) {
   const params = new URLSearchParams({ metric });
-  return readJson<TrendMapPayload>(`/api/trends/map?${params}`);
+  return parseTrendMap(await readJson(`/api/trends/map?${params}`));
 }
 
-export function fetchCountryTrend(code: number) {
-  return readJson<CountryTrendPayload>(`/api/trends/country/${code}`);
+export async function fetchCountryTrend(code: number) {
+  const body = requireRecord(await readJson(`/api/trends/country/${code}`), "country trend");
+  requireArray(body.points, "country trend.points");
+  return body as CountryTrendPayload;
 }
 
-export function formatUsd(value: number | null | undefined) {
-  if (value == null) return "No data";
+export function asNumber(value: Amount | undefined): number | null {
+  if (value == null || value === "") return null;
+  const number = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+export function formatUsd(value: Amount | undefined) {
+  const number = asNumber(value);
+  if (number == null) return "No data";
   return new Intl.NumberFormat("en-US", {
     style: "currency",
     currency: "USD",
     notation: "compact",
     maximumFractionDigits: 1,
-  }).format(value);
+  }).format(number);
 }
 
-export function formatKg(value: number | null | undefined) {
-  if (value == null) return "No data";
+export function formatKg(value: Amount | undefined) {
+  const number = asNumber(value);
+  if (number == null) return "No data";
   return `${new Intl.NumberFormat("en-US", {
     notation: "compact",
     maximumFractionDigits: 1,
-  }).format(value)} kg`;
+  }).format(number)} kg`;
 }

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
+  asNumber,
   fetchBilateral,
   fetchMap,
   fetchMeta,
@@ -67,7 +68,10 @@ export default function App() {
   const [flow, setFlow] = useState<Flow>("X");
   const [mapData, setMapData] = useState<MapPayload | null>(null);
   const [trendMap, setTrendMap] = useState<TrendMapPayload | null>(null);
+  const [trendReady, setTrendReady] = useState(false);
   const lastGoodMap = useRef<MapPayload | null>(null);
+  const lastGoodStop = useRef<string | null>(null);
+  const mapRequest = useRef(0);
   const [bilateral, setBilateral] = useState<BilateralPayload | null>(null);
   const [selected, setSelected] = useState<CountryRow | null>(null);
   const [hover, setHover] = useState<{ iso3: string; name: string } | null>(null);
@@ -86,14 +90,27 @@ export default function App() {
   useEffect(() => {
     setLoading(true);
     setTrendMap(null);
+    setTrendReady(false);
     fetchTrendMap(metric)
-      .then(setTrendMap)
-      .catch((err: Error) => setError(err.message));
+      .then((payload) => {
+        setTrendMap(payload);
+        setTrendReady(true);
+      })
+      .catch((err: Error) => {
+        setTrendMap(null);
+        setTrendReady(true);
+        setError(err.message);
+      });
   }, [metric]);
 
   useEffect(() => {
     const stop = stops.find((item) => item.id === period || item.kind === period);
     const snapshotId = stop?.id;
+    if (snapshotId) lastGoodStop.current = snapshotId;
+    if (!trendReady || (trendMap && trendMap.metric !== metric)) {
+      setLoading(true);
+      return;
+    }
     if (trendMap && trendMap.metric === metric && snapshotId && trendMap.snapshots[snapshotId]) {
       lastGoodMap.current = trendMap.snapshots[snapshotId];
       setMapData(trendMap.snapshots[snapshotId]);
@@ -131,16 +148,31 @@ export default function App() {
       setLoading(false);
       return;
     }
+    const requestId = ++mapRequest.current;
     setLoading(true);
     fetchMap(period, metric)
       .then((payload) => {
+        if (requestId !== mapRequest.current) return;
+        if (payload.metric !== metric) return;
+        const periodMatches =
+          payload.period.kind === period ||
+          payload.period.id === period ||
+          payload.period.period === period;
+        if (!periodMatches) return;
         if (payload.period.available !== false) lastGoodMap.current = payload;
         setMapData(payload);
         setError(null);
       })
-      .catch((err: Error) => setError(err.message))
-      .finally(() => setLoading(false));
-  }, [period, metric, stops, trendMap]);
+      .catch((err: Error) => {
+        if (requestId !== mapRequest.current) return;
+        lastGoodMap.current = null;
+        setMapData(null);
+        setError(err.message);
+      })
+      .finally(() => {
+        if (requestId === mapRequest.current) setLoading(false);
+      });
+  }, [period, metric, stops, trendMap, trendReady]);
 
   useEffect(() => {
     if (mode !== "bilateral" || !selected) {
@@ -155,17 +187,17 @@ export default function App() {
   const partnerByIso = useMemo(() => {
     const map = new Map<string, number | null>();
     for (const partner of bilateral?.partners || []) {
-      if (partner.iso3) map.set(partner.iso3, partner.value);
+      if (partner.iso3) map.set(partner.iso3, asNumber(partner.value));
     }
     return map;
   }, [bilateral]);
 
   const maxValue = useMemo(() => {
     if (mode === "bilateral") {
-      return Math.max(0, ...(bilateral?.partners.map((row) => row.value || 0) || [0]));
+      return Math.max(0, ...(bilateral?.partners.map((row) => asNumber(row.value) || 0) || [0]));
     }
     if (!mapData || metric === "top_export" || metric === "top_import") return 0;
-    return Math.max(0, ...mapData.countries.map((row) => row.value || 0));
+    return Math.max(0, ...mapData.countries.map((row) => asNumber(row.value) || 0));
   }, [mode, bilateral, mapData, metric]);
 
   const chapterColor = useMemo(() => {
@@ -195,7 +227,7 @@ export default function App() {
     if (metric === "top_export" || metric === "top_import") {
       return country.product_code ? chapterColor.get(country.product_code) || EMPTY_FILL : EMPTY_FILL;
     }
-    return sequentialColor(country.value, maxValue);
+    return sequentialColor(asNumber(country.value), maxValue);
   }
 
   const hoverCountry =
@@ -205,41 +237,41 @@ export default function App() {
   const hoverPartnerValue =
     mode === "bilateral" && hover?.iso3 ? partnerByIso.get(hover.iso3) : undefined;
 
-  const scrubberValue =
-    stops.find((stop) => stop.id === period || stop.kind === period)?.id || period;
+  const matchedStop = stops.find((stop) => stop.id === period || stop.kind === period);
+  const scrubberValue = matchedStop?.id || lastGoodStop.current || period;
 
   const barRows = useMemo(() => {
     if (mode === "bilateral") {
       if (!selected) {
         const rows = [...(mapData?.countries || [])].filter((row) => !row.missing);
-        rows.sort((a, b) => (b.exports || 0) - (a.exports || 0));
+        rows.sort((a, b) => (asNumber(b.exports) || 0) - (asNumber(a.exports) || 0));
         return rows.map((row) => ({
           key: String(row.code),
           label: row.name,
-          value: row.exports,
+          value: asNumber(row.exports),
         }));
       }
       return (bilateral?.partners || []).map((row) => ({
         key: String(row.code),
         label: row.name,
-        value: row.value,
+        value: asNumber(row.value),
       }));
     }
     const rows = [...(mapData?.countries || [])].filter((row) => !row.missing);
     if (metric === "top_export" || metric === "top_import") {
-      rows.sort((a, b) => (b.value || 0) - (a.value || 0));
+      rows.sort((a, b) => (asNumber(b.value) || 0) - (asNumber(a.value) || 0));
       return rows.map((row) => ({
         key: String(row.code),
         label: row.name,
-        value: row.value,
+        value: asNumber(row.value),
         display: row.product_name,
       }));
     }
-    rows.sort((a, b) => (b.value || 0) - (a.value || 0));
+    rows.sort((a, b) => (asNumber(b.value) || 0) - (asNumber(a.value) || 0));
     return rows.map((row) => ({
       key: String(row.code),
       label: row.name,
-      value: row.value,
+      value: asNumber(row.value),
     }));
   }, [mode, bilateral, mapData, metric]);
 
@@ -357,7 +389,9 @@ export default function App() {
           />
         )}
         <aside className="panel">
-          <p className="period-label">{mapData?.period.label || "Loading period"}</p>
+          <p className="period-label">
+            {mapData?.period.label || (error ? "Period not loaded" : loading ? "Loading period" : "Period not loaded")}
+          </p>
           {periodMissing ? (
             <p>No stored preview rows for this period. The map stays empty and does not treat that as an error.</p>
           ) : (

@@ -31,6 +31,7 @@ def ensure_countries(conn, codes):
 def drop_countries(conn, codes):
     if not codes:
         return
+    conn.execute("DELETE FROM stored_reporters WHERE reporter_code = ANY(%s)", (list(codes),))
     conn.execute("DELETE FROM countries WHERE code = ANY(%s)", (list(codes),))
 
 
@@ -140,6 +141,9 @@ def test_full_page_splits_by_reporter(monkeypatch):
     monkeypatch.setattr("load_bounded.iter_keyed_csv", fake_iter)
     apply_schema()
     with get_conn() as conn:
+        conn.execute("DELETE FROM trade_obs WHERE period = '2099'")
+        conn.execute("DELETE FROM slice_index WHERE slice_key = 'test_page_split'")
+        conn.execute("DELETE FROM periods WHERE freq = 'A' AND period = '2099'")
         added = ensure_countries(conn, [1, 2, 11, 12])
         stored = store_keyed_slice(
             conn,
@@ -158,6 +162,8 @@ def test_full_page_splits_by_reporter(monkeypatch):
         conn.execute("DELETE FROM trade_obs WHERE period = '2099'")
         conn.execute("DELETE FROM slice_index WHERE slice_key = 'test_page_split'")
         conn.execute("DELETE FROM periods WHERE freq = 'A' AND period = '2099'")
+        from ingest import refresh_store_summaries
+        refresh_store_summaries(conn)
         drop_countries(conn, added)
     assert calls == [None, 11, 12]
     assert stored == 2
@@ -182,6 +188,9 @@ def test_keyed_slice_over_500_is_not_truncated(monkeypatch):
     monkeypatch.setattr("load_bounded.iter_keyed_csv", fake_iter)
     apply_schema()
     with get_conn() as conn:
+        conn.execute("DELETE FROM trade_obs WHERE period = '2098'")
+        conn.execute("DELETE FROM slice_index WHERE slice_key = 'test_not_truncated'")
+        conn.execute("DELETE FROM periods WHERE freq = 'A' AND period = '2098'")
         added = ensure_countries(conn, range(1, 601))
         store_keyed_slice(
             conn,
@@ -199,6 +208,8 @@ def test_keyed_slice_over_500_is_not_truncated(monkeypatch):
         conn.execute("DELETE FROM trade_obs WHERE period = '2098'")
         conn.execute("DELETE FROM slice_index WHERE slice_key = 'test_not_truncated'")
         conn.execute("DELETE FROM periods WHERE freq = 'A' AND period = '2098'")
+        from ingest import refresh_store_summaries
+        refresh_store_summaries(conn)
         drop_countries(conn, added)
     assert status["row_count"] == 600
     assert status["truncated"] is False
@@ -283,6 +294,8 @@ def test_store_keyed_slice_pages_into_postgres(monkeypatch):
         conn.execute(
             "DELETE FROM slice_index WHERE freq = 'A' AND period = '2025' AND slice_key = 'test_total_world_X'"
         )
+        from ingest import refresh_store_summaries
+        refresh_store_summaries(conn)
         drop_countries(conn, added)
     assert stored == 1
     assert again == 1

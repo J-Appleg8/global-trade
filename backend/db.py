@@ -15,6 +15,7 @@ MIGRATIONS = (
     (2, os.path.join(BACKEND_DIR, "migrations", "002_period_catalog.sql")),
     (3, os.path.join(BACKEND_DIR, "migrations", "003_classification_code.sql")),
     (4, os.path.join(BACKEND_DIR, "migrations", "004_period_links_numeric_indexes.sql")),
+    (5, os.path.join(BACKEND_DIR, "migrations", "005_reference_checks_and_summaries.sql")),
 )
 
 

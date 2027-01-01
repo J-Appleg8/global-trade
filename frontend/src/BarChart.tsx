@@ -24,7 +24,7 @@ function formatBar(metric: Metric | "partner", row: BarRow) {
 
 export default function BarChart({ rows, metric, empty, onSelect }: Props) {
   const visible = rows.filter((row) => row.value != null || row.display).slice(0, 15);
-  const max = Math.max(0, ...visible.map((row) => row.value || 0));
+  const max = Math.max(0, ...visible.map((row) => Number(row.value) || 0));
 
   if (!visible.length) {
     return <div className="bar-chart empty">{empty}</div>;
@@ -33,7 +33,7 @@ export default function BarChart({ rows, metric, empty, onSelect }: Props) {
   return (
     <div className="bar-chart" role="img" aria-label="Trade bar chart">
       {visible.map((row) => {
-        const width = max > 0 && row.value != null ? Math.max(4, (row.value / max) * 100) : 8;
+        const width = max > 0 && row.value != null ? Math.max(4, (Number(row.value) / max) * 100) : 8;
         return (
           <button
             key={row.key}

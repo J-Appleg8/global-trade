@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import type { TimelineStop } from "./api";
 
 type Props = {
@@ -7,11 +8,12 @@ type Props = {
 };
 
 export default function TimeScrubber({ stops, value, onChange }: Props) {
+  const lastIndex = useRef(0);
   if (!stops.length) return null;
-  const index = Math.max(
-    0,
-    stops.findIndex((stop) => stop.id === value),
-  );
+  const found = stops.findIndex((stop) => stop.id === value);
+  const matched = found >= 0;
+  if (matched) lastIndex.current = found;
+  const index = matched ? found : lastIndex.current;
   const current = stops[index] || stops[0];
 
   return (
@@ -28,11 +30,15 @@ export default function TimeScrubber({ stops, value, onChange }: Props) {
           onChange={(event) => onChange(stops[Number(event.target.value)].id)}
         />
       </label>
-      <p className={current.available ? "scrubber-label" : "scrubber-label missing"}>
-        {current.label}
-        {current.grain === "year" ? " · year" : " · month"}
-        {current.available ? "" : " · missing from stored preview rows"}
-      </p>
+      {matched ? (
+        <p className={current.available ? "scrubber-label" : "scrubber-label missing"}>
+          {current.label}
+          {current.grain === "year" ? " · year" : " · month"}
+          {current.available ? "" : " · missing from stored preview rows"}
+        </p>
+      ) : (
+        <p className="scrubber-label missing">Selected period is not on this timeline</p>
+      )}
     </div>
   );
 }

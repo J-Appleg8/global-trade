@@ -6,7 +6,7 @@ import pytest
 import comtrade
 from comtrade_gate import DAILY_CAP, BudgetExceeded
 from db import apply_schema, get_conn
-from ingest import ingest_period, load_references
+from ingest import load_references
 
 
 class FakeResponse:
@@ -100,32 +100,68 @@ def test_gate_counts_retries(monkeypatch):
 
 
 def test_ingest_skips_stored_slices(monkeypatch):
-    preview_calls = []
-    availability_calls = []
+    keyed_calls = []
 
-    def fake_preview(*args, **kwargs):
-        preview_calls.append((args, kwargs))
-        return []
+    def fake_iter(freq, counter=None, **params):
+        keyed_calls.append((freq, params))
+        if False:
+            yield {}
+        return
+        yield  # pragma: no cover
 
-    def fake_availability(*args, **kwargs):
-        availability_calls.append((args, kwargs))
-        return []
-
-    monkeypatch.setattr("ingest.preview", fake_preview)
-    monkeypatch.setattr("ingest.availability", fake_availability)
-    monkeypatch.setattr("ingest.get_json", lambda url: {"results": []})
+    monkeypatch.setattr("load_bounded.iter_keyed_csv", fake_iter)
+    from load_bounded import store_keyed_slice
 
     with get_conn() as conn:
-        load_references(conn, refresh=False)
-        ingest_period(
-            conn,
-            {
-                "kind": "prior_year",
-                "freq": "A",
-                "period": "2025",
-                "label": "Prior year (2025)",
-            },
-            refresh=False,
-        )
-    assert preview_calls == []
-    assert availability_calls == []
+        saved = conn.execute("SELECT * FROM slice_index").fetchall()
+        conn.execute("DELETE FROM slice_index")
+        for flow in ("X", "M"):
+            conn.execute(
+                """
+                INSERT INTO slice_index (freq, period, slice_key, row_count, truncated)
+                VALUES ('A', '2025', %s, 1, FALSE)
+                """,
+                (f"ag2_world_{flow}",),
+            )
+        try:
+            for flow in ("X", "M"):
+                stored = store_keyed_slice(
+                    conn,
+                    "A",
+                    "2025",
+                    f"ag2_world_{flow}",
+                    False,
+                    cmdCode="AG2",
+                    flowCode=flow,
+                    partnerCode=0,
+                )
+                assert stored == 1
+            leftover = conn.execute(
+                """
+                SELECT slice_key FROM slice_index
+                WHERE slice_key LIKE 'ag2_chapter_%'
+                """
+            ).fetchall()
+        finally:
+            conn.execute("DELETE FROM slice_index")
+            if saved:
+                with conn.cursor() as cur:
+                    cur.executemany(
+                        """
+                        INSERT INTO slice_index (freq, period, slice_key, row_count, truncated, fetched_at)
+                        VALUES (%s, %s, %s, %s, %s, %s)
+                        """,
+                        [
+                            (
+                                row["freq"],
+                                row["period"],
+                                row["slice_key"],
+                                row["row_count"],
+                                row["truncated"],
+                                row["fetched_at"],
+                            )
+                            for row in saved
+                        ],
+                    )
+    assert keyed_calls == []
+    assert leftover == []
