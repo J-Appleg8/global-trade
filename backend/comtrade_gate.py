@@ -91,6 +91,29 @@ def release_call_slot() -> None:
         _held.conn = None
 
 
+def ingest_lock_held() -> bool:
+    conn = connect()
+    try:
+        row = conn.execute(
+            """
+            SELECT EXISTS (
+              SELECT 1
+              FROM pg_locks
+              WHERE locktype = 'advisory'
+                AND granted
+                AND classid = 0
+                AND objid = %s
+                AND objsubid = 1
+            ) AS held
+            """,
+            (INGEST_LOCK,),
+        ).fetchone()
+        conn.commit()
+        return bool(row["held"])
+    finally:
+        conn.close()
+
+
 def hold_ingest_lock():
     conn = connect()
     row = conn.execute("SELECT pg_try_advisory_lock(%s) AS locked", (INGEST_LOCK,)).fetchone()

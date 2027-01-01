@@ -229,22 +229,26 @@ def planned_slices() -> list[str]:
     return keys
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--refresh", action="store_true")
-    args = parser.parse_args()
+def run_bounded_load(refresh: bool = False) -> None:
     require_key()
     apply_schema()
     lock_conn = hold_ingest_lock()
     try:
         with get_conn() as conn:
-            load_references(conn, refresh=args.refresh)
+            load_references(conn, refresh=refresh)
         for spec in BOUNDED_PERIODS:
             with get_conn() as conn:
-                load_period(conn, spec, refresh=args.refresh)
+                load_period(conn, spec, refresh=refresh)
         print("bounded load complete")
     finally:
         release_ingest_lock(lock_conn)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--refresh", action="store_true")
+    args = parser.parse_args()
+    run_bounded_load(refresh=args.refresh)
 
 
 if __name__ == "__main__":

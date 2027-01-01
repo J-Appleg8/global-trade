@@ -68,6 +68,17 @@ export type MetaPayload = {
   notes: string[];
 };
 
+export type LoadStatus = "idle" | "running" | "finished" | "failed";
+
+export type LoadPayload = {
+  status: LoadStatus;
+  refresh: boolean;
+  message: string;
+  started_at: string | null;
+  finished_at: string | null;
+  key_present: boolean;
+};
+
 export type PageInfo = {
   total: number;
   limit: number;
@@ -266,6 +277,32 @@ async function readJson<T>(url: string): Promise<T> {
     throw new Error(`${url} failed with ${response.status}`);
   }
   return response.json() as Promise<T>;
+}
+
+async function readDetail(response: Response): Promise<string> {
+  try {
+    const body = (await response.json()) as { detail?: string };
+    if (body.detail) return body.detail;
+  } catch {
+    return `The data load request failed with ${response.status}.`;
+  }
+  return `The data load request failed with ${response.status}.`;
+}
+
+export function fetchLoad() {
+  return readJson<LoadPayload>("/api/load");
+}
+
+export async function startLoad(refresh = false): Promise<LoadPayload> {
+  const response = await fetch("/api/load", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ refresh }),
+  });
+  if (!response.ok) {
+    throw new Error(await readDetail(response));
+  }
+  return response.json() as Promise<LoadPayload>;
 }
 
 export function fetchMeta() {

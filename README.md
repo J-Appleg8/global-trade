@@ -22,6 +22,8 @@ docker compose down
 
 The named volume keeps Postgres data across restarts. The app waits until Postgres is healthy, builds the frontend, and serves port 8000. If `trade_obs` is empty and `COMTRADE_API_KEY` is set in the environment, the bounded loader fetches the priority slices through the shared gate. If the key is missing, Compose does not start a preview crawl. Do not put the key in the compose file.
 
+The home page has a Trade data control. **Load missing slices** starts the same bounded loader and skips slices already stored. **Refresh stored slices** is a separate action that fetches those slices again. The control shows whether a load is idle, running, finished, or failed. A second start is refused while a load is running. If `COMTRADE_API_KEY` is missing, the control says so and does not start a load.
+
 Without Docker, Postgres must be listening on `127.0.0.1:5432`. Set `DATABASE_URL` and the `POSTGRES_*` values from `.env`.
 
 ```bash
@@ -43,7 +45,7 @@ cd backend && ../.venv/bin/python load_bounded.py
 ../.venv/bin/uvicorn app:app --host 0.0.0.0 --port 8000
 ```
 
-Every Comtrade call goes through the shared Postgres gate in `backend/comtrade.py`. The gate waits at least 1.05 seconds between calls, including availability, reference files, and retries, and it stops after 500 calls a day. Ingest skips slices already stored in `slice_index`. Pass `--refresh` to fetch those slices again. Do not start a second ingest while one is running. A full first load takes several minutes. The running app reads Postgres and does not call Comtrade.
+Every Comtrade call goes through the shared Postgres gate in `backend/comtrade.py`. The gate waits at least 1.05 seconds between calls, including availability, reference files, and retries, and it stops after 500 calls a day. Ingest skips slices already stored in `slice_index`. Pass `--refresh` to fetch those slices again. Do not start a second ingest while one is running. A full first load takes several minutes. Page reads stay on Postgres. The home-page load control starts `backend/load_bounded.py` through that same gate.
 
 ## What is stored
 
